@@ -1,0 +1,20 @@
+# Built programs and build output
+*.exe
+*.dll
+*.o
+*.pyc
+__pycache__/
+target/
+target-goi/
+obj/
+ra/
+thu/
+goi-cai-dat/
+# What belongs to one PC
+rieng-tu.txt
+tien-ich.txt
+bai-hat-yeu-thich.txt
+state.json
+glass.png
+glass-music.png
+cover-*.png
