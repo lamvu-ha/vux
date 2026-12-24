@@ -28,6 +28,12 @@ static bool bang(const std::wstring& text) {
     return h && SendMessageTimeoutW(h, WM_COPYDATA, 0, (LPARAM)&d, SMTO_ABORTIFHUNG, 500, &r);
 }
 
+// Rainmeter draws a skin no more while windows cover it. With several screens that stops the copies on the others too (twin.cpp):
+// their clock stood still. So there it is told to go on; that holds until the skin is loaded anew, and saying it again costs nothing.
+void keepDrawing() {
+    for (;; Sleep(4000)) if (screens().size() > 1) bang(L"[!ForceEnableVisibleMode \"MacWidgets\\Clock\"][!ForceEnableVisibleMode \"MacWidgets\\Panel\"]");
+}
+
 // Any web page can name the "track" it plays, so nothing in a name may mean anything to
 // Rainmeter: characters of its command syntax are replaced by their full-width look-alikes.
 static std::wstring plain(std::wstring_view s) {

@@ -33,6 +33,14 @@ pub const SHOW_LAUNCHPAD: u32 = WM_APP + 25;
 /// Toggle the search window from its keyboard shortcut (`Win+S`).
 pub const HOTKEY: u32 = WM_APP + 26;
 
+/// Whether the companion (`wave.exe`) is running, which replaces Windows'
+/// Start with its own panel.
+#[must_use]
+pub fn companion_running() -> bool {
+    // SAFETY: Read-only window lookup.
+    unsafe { FindWindowExW(Some(HWND_MESSAGE), None, w!("MacUIDesk"), None).is_ok() }
+}
+
 /// Opens or closes the companion's Applications panel (`wave.exe`, window
 /// class `MacUIDesk`), which takes the place of the full-screen launcher.
 /// `false` if the companion is not running.

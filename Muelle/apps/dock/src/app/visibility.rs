@@ -71,9 +71,26 @@ fn desktop_overlap(dock: RECT, shown: &[RECT]) -> bool {
 
 /// Whether another display's Dock (`dockAllDisplays`) stays away: by the
 /// main Dock's rules, judged on its own display (issue #235). Out while
-/// `held`: the pointer, or a menu or Start opened from it, is on it.
-fn mirror_hidden(auto_hide: bool, smart_hide: bool, covered: bool, held: bool) -> bool {
-    !held && (auto_hide || (smart_hide && covered))
+/// `hovering`. A menu, Start or previews open somewhere (`menus`) keep it
+/// out if it is, as they may be its own, but do not bring it out: opened from
+/// one display's Dock, they brought all the others over the windows there.
+fn mirror_hidden(
+    auto_hide: bool,
+    smart_hide: bool,
+    covered: bool,
+    hovering: bool,
+    menus: bool,
+    away: bool,
+) -> bool {
+    !hovering && !(menus && !away) && (auto_hide || (smart_hide && covered))
+}
+
+/// Whether a launcher, which shows the Dock whatever is behind it, is open in
+/// front on `display`.
+fn launcher_on(display: RECT) -> bool {
+    let front = tracker::foreground_window();
+    tracker::is_launcher(HWND(front as *mut _))
+        && tracker::visible_rect(front).is_some_and(|rect| rects_overlap(display, rect))
 }
 
 /// Whether a mouse button is down: the Dock does not come out mid-drag.
@@ -179,14 +196,12 @@ impl App {
             return;
         }
         let (auto_hide, smart_hide) = (self.config.auto_hide, self.config.smart_hide);
-        // The app in front, as intelligent hiding judges it for the main Dock.
-        let front = tracker::foreground_window();
+        self.forget_hidden_start();
+        // What is on screen decides, not only the app in front: that one may
+        // be on another display, or be none the dock lists, and a Dock brought
+        // out then stayed over the window there.
         let judged = smart_hide && !auto_hide;
-        let front_rect = (judged && self.windows.iter().any(|window| window.hwnd == front))
-            .then(|| tracker::visible_rect(front));
-        let desktop = judged && tracker::is_wallpaper(HWND(front as *mut _));
-        let launcher = judged && tracker::is_launcher(HWND(front as *mut _));
-        let shown = if desktop {
+        let shown = if judged {
             self.shown_windows()
         } else {
             Vec::new()
@@ -204,14 +219,16 @@ impl App {
                 width: stage.layout.width,
                 height: stage.layout.height,
             });
-            let overlap = if desktop {
-                Some(desktop_overlap(dock, &shown))
-            } else {
-                front_rect.and_then(|rect| app_overlap(mirror.screen, dock, rect))
-            };
             let away = mirror.slide.target == 1.0;
-            let covered = !launcher && smart_covered(overlap, desktop, away);
-            let hidden = mirror_hidden(auto_hide, smart_hide, covered, mirror.hovering || menus);
+            let covered = desktop_overlap(dock, &shown) && !launcher_on(mirror.screen);
+            let hidden = mirror_hidden(
+                auto_hide,
+                smart_hide,
+                covered,
+                mirror.hovering,
+                menus,
+                away,
+            );
             mirror.slide.omega = omega;
             let target = if hidden { 1.0 } else { 0.0 };
             if mirror.slide.target != target {
@@ -642,7 +659,7 @@ impl App {
 
     /// What shows of the app windows on screen in this virtual desktop:
     /// none minimized or on another desktop. Asked only with the desktop
-    /// in front (see `desktop_overlap`).
+    /// in front (see `desktop_overlap`), or with a Dock on every display.
     fn shown_windows(&self) -> Vec<RECT> {
         self.windows
             .iter()
@@ -664,6 +681,12 @@ impl App {
                     width: stage.layout.width,
                     height: stage.layout.height,
                 });
+                // With a Dock on every display, each is judged by the windows
+                // on its own, wherever the user works.
+                if !self.dock_mirrors.is_empty() {
+                    return desktop_overlap(dock, &self.shown_windows())
+                        && !launcher_on(stage.key.screen);
+                }
                 // What shows of it: its invisible resize borders reaching
                 // into the dock must not hide it.
                 let desktop = tracker::is_wallpaper(HWND(front as *mut _));

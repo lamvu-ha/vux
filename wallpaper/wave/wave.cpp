@@ -29,7 +29,7 @@
 
 void media(); int seek(double percent);          // media.cpp
 void overlay(); void pills(); void rings(); void live(); void liveShot(const wchar_t* file, const wchar_t* pictures, float size, float seconds, float x, float y, int code, int mode); void ringsShot(const wchar_t* file, float size, float seconds, float cpu, float kick);                    // overlay.cpp, pills.cpp
-void mirrorLeave(); void startBack(); void desk();                                     // desk.cpp, kinds.cpp
+void keepDrawing(); void mirrorLeave(); void startBack(); void desk();                                     // desk.cpp, kinds.cpp
 
 template <class T> struct Com {
     T* p = nullptr;
@@ -358,7 +358,7 @@ int main() {
     if (n == 2 && !wcscmp(a[1], L"--quit")) { SetEvent(quit); return 0; }
     CreateMutexW(nullptr, FALSE, L"MacUIWave"); if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     ResetEvent(quit);
-    std::thread(media).detach(); std::thread(overlay).detach(); std::thread(pills).detach(); std::thread(rings).detach(); std::thread(live).detach(); std::thread(desk).detach(); std::thread(twins).detach();
+    std::thread(media).detach(); std::thread(keepDrawing).detach(); std::thread(overlay).detach(); std::thread(pills).detach(); std::thread(rings).detach(); std::thread(live).detach(); std::thread(desk).detach(); std::thread(twins).detach();
     static const GUID display{0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}}; struct { ULONG(CALLBACK* call)(PVOID, ULONG, PVOID); PVOID with; } tell{screen, nullptr}; HPOWERNOTIFY told = nullptr;
     PowerSettingRegisterNotification(&display, 2 /* by calling a function */, (HANDLE)&tell, &told);
     WNDCLASSW c{}; c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"MacUIWave"; RegisterClassW(&c);

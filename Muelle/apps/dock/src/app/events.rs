@@ -137,6 +137,17 @@ pub(super) unsafe extern "system" fn on_win_event(
                     // Any window may slide under the menu bar, in front or not.
                     if app.is_listed(hwnd.0 as isize) {
                         app.schedule_bar_tint();
+                        // It may cover, or clear, another display's Dock.
+                        if !app.dock_mirrors.is_empty() {
+                            unsafe {
+                                SetTimer(
+                                    Some(main_window()),
+                                    FULLSCREEN_TIMER,
+                                    SYNC_DELAY_MS,
+                                    None,
+                                );
+                            }
+                        }
                     }
                     if app.queue_display_app(hwnd.0 as isize) {
                         unsafe {

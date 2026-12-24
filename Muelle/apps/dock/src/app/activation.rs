@@ -1096,6 +1096,9 @@ impl App {
     /// while Start is open and goes once Start closes, after the usual delay
     /// unless the pointer is on it.
     pub(super) fn start_shown(&mut self, open: bool) -> Result<()> {
+        // The companion closes Windows' Start at once, unseen, and opens its
+        // own panel: the dock does not come out for it.
+        let open = open && !muelle_shell::search_link::companion_running();
         if open == self.start_open {
             return Ok(());
         }
