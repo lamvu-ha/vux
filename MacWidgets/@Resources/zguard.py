@@ -31,8 +31,6 @@ ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 HOOK = ctypes.WINFUNCTYPE(None, w.HANDLE, w.DWORD, w.HWND, w.LONG, w.LONG, w.DWORD, w.DWORD)
 u.EnumWindows.argtypes = [ENUM, w.LPARAM]
 u.FindWindowW.argtypes, u.FindWindowW.restype = [w.LPCWSTR, w.LPCWSTR], w.HWND
-u.FindWindowExW.argtypes, u.FindWindowExW.restype = [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR], w.HWND
-u.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
 u.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
 u.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
 u.SetWindowPos.argtypes = [w.HWND, w.HWND] + [ctypes.c_int] * 4 + [w.UINT]
@@ -92,32 +90,10 @@ class CopyData(ctypes.Structure):
     _fields_ = [("kind", ctypes.c_size_t), ("size", w.DWORD), ("data", ctypes.c_wchar_p)]
 
 
-def windows(cls):
-    hwnd = None
-    while hwnd := u.FindWindowExW(None, hwnd, cls, None):
-        yield hwnd
-
-
-def owner(hwnd):
-    pid = w.DWORD()
-    u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return pid.value
-
-
-def rainmeter(cls):
-    """The window of the Rainmeter that shows our skins; another one may be running too."""
-    title = ctypes.create_unicode_buffer(300)
-    for skin in windows("RainmeterMeterWindow"):
-        u.GetWindowTextW(skin, title, 300)
-        if "\\MacWidgets\\" in title.value:
-            return next((h for h in windows(cls) if owner(h) == owner(skin)), None)
-    return None
-
-
 def bang(text):
     """Hands a bang to the running Rainmeter; False if it did not take it."""
     for name in ("DummyRainWClass", "RainmeterTrayClass"):
-        hwnd = rainmeter(name)
+        hwnd = u.FindWindowW(name, None)
         if hwnd:
             data = CopyData(1, (len(text) + 1) * 2, text)
             answer = ctypes.c_size_t()
@@ -202,7 +178,7 @@ def main():
                 u.KillTimer(None, msg.wParam)
                 del soon[msg.wParam]
         elif msg.message == 0x113:
-            gone = not rainmeter("RainmeterTrayClass")
+            gone = not u.FindWindowW("RainmeterTrayClass", None)
             guard.missing = guard.missing + 1 if gone else 0
             if guard.missing > 6:
                 return

@@ -8,8 +8,8 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         UI::WindowsAndMessaging::{
-            AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW,
-            SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_APP, WM_CLOSE,
+            AllowSetForegroundWindow, FindWindowExW, FindWindowW, GetWindowThreadProcessId,
+            HWND_MESSAGE, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_APP, WM_CLOSE,
         },
     },
     core::{PCWSTR, w},
@@ -32,6 +32,25 @@ pub const STATUS: u32 = WM_APP + 24;
 pub const SHOW_LAUNCHPAD: u32 = WM_APP + 25;
 /// Toggle the search window from its keyboard shortcut (`Win+S`).
 pub const HOTKEY: u32 = WM_APP + 26;
+
+/// Opens or closes the companion's Applications panel (`wave.exe`, window
+/// class `MacUIDesk`), which takes the place of the full-screen launcher.
+/// `false` if the companion is not running.
+#[must_use]
+pub fn toggle_companion_apps() -> bool {
+    /// The companion's message for it.
+    const APPS: u32 = WM_APP + 7;
+    // SAFETY: Read-only lookups, then a posted message without pointers.
+    unsafe {
+        let Ok(window) = FindWindowExW(Some(HWND_MESSAGE), None, w!("MacUIDesk"), None) else {
+            return false;
+        };
+        let mut process = 0;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        let _ = AllowSetForegroundWindow(process);
+        PostMessageW(Some(window), APPS, WPARAM(0), LPARAM(0)).is_ok()
+    }
+}
 
 /// The running search process's window, if any.
 fn window() -> Option<HWND> {

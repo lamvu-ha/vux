@@ -11,10 +11,10 @@ from PIL import Image, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAD, UNITS_W, UNITS_H = 14, 388, 820          # must match Panel.ini
-VERSION = 17
+VERSION = 19
 
-# The frosted glass of the menu bar, in its two tones: the bar follows Windows' light or dark
-# mode, and so do the widgets. Lit from the top left, on a soft shadow.
+# Liquid glass as on macOS 26, in the two tones of Windows' light or dark mode: a bright, misty
+# mirror. The wallpaper glows through, bends at the edge as in a lens, and the rim catches the light.
 def pale():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
@@ -24,9 +24,11 @@ def pale():
 
 
 PALE = pale()
-GREY, STRENGTH = ((178, 172, 175), .80) if PALE else ((46, 47, 54), .62)
-SATURATION, BLUR = .50, 10
-SHINE, DEPTH = (1.03, .045) if PALE else (1.16, .24)      # brightness at the top, and what it loses below
+VEIL, VEIL_LOW = (.84, .74) if PALE else (.13, .05)       # how much white mist, at the top and at the bottom
+SATURATION, GAIN, BLUR = (1.45, 1.9, 9) if PALE else (1.45, 1.25, 9)
+EDGE, BEND = 11, 20                                       # the lens: how wide its edge is, and how far it bends
+MIRROR = .40 if PALE else .10                             # the reflections across it
+
 
 def tile(x, y, w, h, r, shade=0., shadow=.55):
     """A widget, or (shadow 0) an inset: `shade` lightens it, or darkens below 0."""
@@ -51,8 +53,8 @@ MUSIC = BASE[:7] + [
     BASE[9],                         # system
 ]
 INNER = [
-    tile(208, 222, 58, 140, 29, -.10, 0),
-    tile(282, 222, 58, 140, 29, -.10, 0),
+    tile(208, 222, 58, 140, 29, -.17 if PALE else -.10, 0),
+    tile(282, 222, 58, 140, 29, -.17 if PALE else -.10, 0),
 ]
 
 
@@ -106,12 +108,20 @@ def draw(canvas, frost, alpha, spec, s, m, cast=False):
     lit = -(nx * .6 + ny * .8)[..., None]     # 1 facing the light, -1 away
     near, far = np.clip(lit, 0, 1), np.clip(-lit, 0, 1)
     deep = np.maximum(-d, 0)[..., None] / s
-    glass = frost[region] * (SHINE - DEPTH * v - DEPTH / 3 * u)
-    glass = glass + (1 - glass) * np.clip((.72 - u - v) * h / 2, 0, 1) * .035   # sheen
-    glass = glass + (1 - glass) * np.exp(-(deep / 5) ** 2) * near * .10         # bevel
-    glass = glass * (1 - np.exp(-(deep / 5) ** 2) * far * (.10 if PALE else .30))
-    edge = np.exp(-((deep - .6) / .55) ** 2)
-    glass = glass + (1 - glass) * edge * (.16 + .42 * near + .12 * far)
+    lens = np.clip(1 - deep / EDGE, 0, 1) ** 2
+    H, W = canvas.shape[:2]                   # at the edge: what lies further out, less blurred
+    sx = np.clip(gx + nx * lens[..., 0] * BEND * s, 0, W - 1).astype(np.intp)
+    sy = np.clip(gy + ny * lens[..., 0] * BEND * s, 0, H - 1).astype(np.intp)
+    seen = frost[0][region] * (1 - lens) + frost[1][sy, sx] * lens
+    veil = (VEIL + (VEIL_LOW - VEIL) * v) * (1 - .30 * lens)
+    glass = 1 - (1 - np.clip(seen, 0, 1)) * (1 - veil)
+    run = (u * w + v * h) / (150 * s) + (x * .35 + y * .2) / (100 * s)     # soft reflections, slanting across the panel
+    band = np.exp(-((run % 2.1 - .42) / .20) ** 2) + .55 * np.exp(-((run % 2.1 - .95) / .09) ** 2)
+    glass = glass + (1 - glass) * band * MIRROR * (1 - .5 * v)
+    glass = glass + (1 - glass) * np.exp(-(deep / 4.5) ** 2) * near * (.55 if PALE else .22)     # the thick edge, lit
+    glass = glass * (1 - np.exp(-((deep - 2.2) / 2.6) ** 2) * far * (.05 if PALE else .22))
+    edge = np.exp(-((deep - .55) / .55) ** 2)
+    glass = glass + (1 - glass) * edge * (.45 + .55 * near + .40 * far if PALE else .20 + .55 * near + .30 * far)
     canvas[region] = canvas[region] * (1 - a) + np.clip(glass, 0, 1) * a
 
 
@@ -154,10 +164,11 @@ def render_one(x, y, w, h, sw, sh, path, BASE, art, glass):
     s, m = sh / 950, 90                      # the same scale as #S# in Panel.ini
     canvas = backdrop(path, sw, sh, x, y, w, h, m)
     alpha = np.zeros(canvas.shape[:2], np.float32)
-    frost = blurred(canvas, BLUR * s)
-    luma = (frost @ np.array([.299, .587, .114], np.float32))[..., None]
-    frost = luma + (frost - luma) * SATURATION
-    frost = frost * (1 - STRENGTH) + np.array(GREY, np.float32) / 255 * STRENGTH
+    def through(soft):                        # the wallpaper as the glass shows it
+        f = blurred(canvas, soft * s)
+        luma = (f @ np.array([.299, .587, .114], np.float32))[..., None]
+        return np.clip((luma + (f - luma) * SATURATION) * GAIN, 0, 1)
+    frost = through(BLUR), through(1.6)
     for spec in BASE:
         draw(canvas, frost, alpha, spec, s, m, cast=True)
     for spec in BASE + INNER:

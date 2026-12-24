@@ -246,7 +246,8 @@ impl Theme {
             // Bright whatever the wallpaper: on a dark one a thin white is grey.
             (Material::Standard, true) => pick(rgba(255, 255, 255, 224), rgba(236, 236, 238, 255)),
             (Material::Standard, false) => pick(rgba(24, 24, 26, 120), rgba(36, 36, 38, 255)),
-            (Material::Frosted, true) => pick(rgba(250, 251, 253, 136), rgba(238, 240, 244, 255)),
+            // As bright a mist as the glass of the desktop's widgets.
+            (Material::Frosted, true) => pick(rgba(255, 255, 255, 190), rgba(238, 240, 244, 255)),
             (Material::Frosted, false) => pick(rgba(28, 32, 40, 184), rgba(38, 42, 50, 255)),
             // Nothing but the wallpaper, sharp (see `Self::clear_bar_shade`).
             (Material::Clear, true) => pick(rgba(0, 0, 0, 0), rgba(238, 240, 244, 255)),

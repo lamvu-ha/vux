@@ -19,7 +19,7 @@ DEFS = '''<defs><linearGradient id="red" x2="0" y2="1"><stop stop-color="#ff7166
 <linearGradient id="lw"><stop stop-color="#7c5fd0" stop-opacity=".35"/><stop offset="1" stop-color="#b08cf5"/></linearGradient><linearGradient id="rw"><stop stop-color="#7f8cf2"/><stop offset="1" stop-color="#4f8fe0" stop-opacity=".35"/></linearGradient>
 <linearGradient id="lwd"><stop stop-color="#4b2bb0" stop-opacity=".45"/><stop offset="1" stop-color="#5a30c8"/></linearGradient><linearGradient id="rwd"><stop stop-color="#3a45d0"/><stop offset="1" stop-color="#0f57b8" stop-opacity=".45"/></linearGradient>
 <linearGradient id="none" x2=".6" y2="1"><stop stop-color="#5b4a8c"/><stop offset="1" stop-color="#2a2145"/></linearGradient>
-<filter id="sh" x="-40%" y="-40%" width="180%" height="190%"><feDropShadow dy="2.5" stdDeviation="2.4" flood-opacity=".55"/></filter>
+<filter id="bl" x="-40%" y="-40%" width="180%" height="190%"><feGaussianBlur stdDeviation="2.4"/></filter><filter id="sh" x="-40%" y="-40%" width="180%" height="190%"><feDropShadow dy="2.5" stdDeviation="2.4" flood-opacity=".55"/></filter>
 <filter id="gw" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>'''
 rnd = random.Random(4)
 
@@ -36,19 +36,16 @@ days = json.load(open(os.path.join(HERE, "days.json"), encoding="utf-8"))[-96:] 
 GREEN = ["#6fd99a2b", "#1f7a45", "#2fa95c", "#4fd67c", "#8bf7a8"]
 def cells(days, x, y):                        # GitHub contributions: two days a column
     return "".join(f'<rect x="{x + i // 2 * 7:.1f}" y="{y + i % 2 * 7.6:.1f}" width="5.8" height="6.2" rx="1.1" fill="{GREEN[d[1]]}"/>' for i, d in enumerate(days))
-strip = cells(days, 26.5, 565.5)
-ART = f"""<circle cx="100" cy="100" r="78" fill="#fff" fill-opacity=".055"/><circle cx="100" cy="100" r="78" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="1"/>{ticks}
-<rect x="14" y="220" width="70" height="70" rx="18" fill="url(#paper)"/><path d="M14 243v-5a18 18 0 0 1 18-18h34a18 18 0 0 1 18 18v5z" fill="url(#red)"/>
-<g filter="url(#sh)"><path d="M125 238a4 4 0 0 1 4-4h13l5 5h26a4 4 0 0 1 4 4v29h-52z" fill="url(#fb)"/><rect x="125" y="243" width="52" height="34" rx="4.5" fill="url(#ff)"/><rect x="125.6" y="243.6" width="50.8" height="14" rx="4" fill="url(#gl)"/></g>
-{gear(49, 357, 25)}
-<path d="M143 335a23 23 0 1 0 30 31a21 21 0 0 1-30-31z" fill="url(#moon)" filter="url(#sh)"/>
-"""
-SOLO = f"""{strip}
-<g fill="url(#lw)">{sound(20, 0)}</g><g fill="url(#rw)">{sound(133, 1)}</g>
-<g filter="url(#sh)"><rect x="71" y="642" width="58" height="58" rx="14" fill="url(#pink)"/></g><rect x="71.6" y="642.6" width="56.8" height="28" rx="13.5" fill="url(#gl)" opacity=".6"/>
-<g transform="translate(100 671) scale(1.12) translate(-100 -659)"><path transform="translate(100 659) scale(1.18) translate(-99.5 -659.5)" d="M93 669.5v-17.2l15-3.6v16.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/><path d="M92.5 653.5l18-4.3" stroke="#fff" stroke-width="4.4"/><ellipse cx="89.3" cy="671" rx="4.6" ry="3.7" fill="#fff"/><ellipse cx="107" cy="666" rx="4.6" ry="3.7" fill="#fff"/></g>"""
-CARD = f"""{cells(days[-42:], 214.6, 566)}
-<g filter="url(#sh)"><rect x="26" y="436" width="148" height="148" rx="9" fill="url(#none)"/></g><g transform="translate(100 510) scale(2.1) translate(-100 -659)" opacity=".9"><path transform="translate(100 659) scale(1.18) translate(-99.5 -659.5)" d="M93 669.5v-17.2l15-3.6v16.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/><path d="M92.500 653.5l18-4.3" stroke="#fff" stroke-width="4.4"/><ellipse cx="89.3" cy="671" rx="4.6" ry="3.7" fill="#fff"/><ellipse cx="107" cy="666" rx="4.6" ry="3.7" fill="#fff"/></g>
+# What moves is not in the glass: wave.exe (live.cpp) draws it from hinh.png, twelve cells of 100 x 100, and luoi.txt
+ART = ""
+plain = gear(50, 50, 25).replace(' filter="url(#sh)"', "")
+cell = lambda i, b: f'<g transform="translate({i % 4 * 100} {i // 4 * 100})">{b}</g>'
+SPRITES = "".join(cell(*a) for a in ((0, plain), (1, '<g filter="url(#bl)" opacity=".6">' + plain.replace("url(#met)", "#000") + '</g>'), (2, '''<g transform="translate(-101 -307)"><path d="M143 335a23 23 0 1 0 30 31a21 21 0 0 1-30-31z" fill="url(#moon)" filter="url(#sh)"/></g>'''),
+    (3, '''<g transform="translate(-101 -205)" filter="url(#sh)"><path d="M125 238a4 4 0 0 1 4-4h13l5 5h26a4 4 0 0 1 4 4v29h-52z" fill="url(#fb)"/></g>'''), (4, '''<g transform="translate(-101 -205)" filter="url(#sh)"><rect x="125" y="243" width="52" height="34" rx="4.5" fill="url(#ff)"/><rect x="125.6" y="243.6" width="50.8" height="14" rx="4" fill="url(#gl)"/></g>'''), (5, '''<g transform="translate(-50 -621)"><g filter="url(#sh)"><rect x="71" y="642" width="58" height="58" rx="14" fill="url(#pink)"/></g><rect x="71.6" y="642.6" width="56.8" height="28" rx="13.5" fill="url(#gl)" opacity=".6"/>
+<g transform="translate(100 671) scale(1.12) translate(-100 -659)"><path transform="translate(100 659) scale(1.18) translate(-99.5 -659.5)" d="M93 669.5v-17.2l15-3.6v16.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/><path d="M92.5 653.5l18-4.3" stroke="#fff" stroke-width="4.4"/><ellipse cx="89.3" cy="671" rx="4.6" ry="3.7" fill="#fff"/><ellipse cx="107" cy="666" rx="4.6" ry="3.7" fill="#fff"/></g></g>'''),
+    (6, '<circle cx="50" cy="50" r="30" fill="url(#sun)"/>'), (11, '''<g transform="translate(1 -205)"><rect x="14" y="220" width="70" height="70" rx="18" fill="url(#paper)"/><path d="M14 243v-5a18 18 0 0 1 18-18h34a18 18 0 0 1 18 18v5z" fill="url(#red)"/></g>''')))
+SOLO = ""
+CARD = f"""<g filter="url(#sh)"><rect x="26" y="436" width="148" height="148" rx="9" fill="url(#none)"/></g><g transform="translate(100 510) scale(2.1) translate(-100 -659)" opacity=".9"><path transform="translate(100 659) scale(1.18) translate(-99.5 -659.5)" d="M93 669.5v-17.2l15-3.6v16.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/><path d="M92.500 653.5l18-4.3" stroke="#fff" stroke-width="4.4"/><ellipse cx="89.3" cy="671" rx="4.6" ry="3.7" fill="#fff"/><ellipse cx="107" cy="666" rx="4.6" ry="3.7" fill="#fff"/></g>
 <g fill="#fff" fill-opacity=".55" stroke="#fff" stroke-opacity=".55"><path d="M27.500 711.300h1.800l3-2.500v8.400l-3-2.500h-1.800z" stroke-width=".8" stroke-linejoin="round"/><path d="M162 711.300h1.800l3-2.500v8.400l-3-2.500h-1.800z" stroke-width=".8" stroke-linejoin="round"/><path d="M168.600 711.200a2.600 2.600 0 0 1 0 3.600M170.300 709.800a4.700 4.700 0 0 1 0 6.400M172 708.400a6.800 6.800 0 0 1 0 9.200" fill="none" stroke-width=".85" stroke-linecap="round"/></g>
 <rect x="70" y="735" width="60" height="19" rx="9.500" fill="#fff" fill-opacity=".14"/>
 <g transform="translate(-4.5 0)"><g fill="none" stroke="#fff" stroke-width=".8" stroke-linecap="round"><path d="M83.800 747.400a3.900 3.900 0 1 1 4.400 0M83.900 745.300a2.300 2.300 0 1 1 4.200 0M83.100 749a5.600 5.600 0 1 1 5.800 0" /></g><path d="M86 744.9l3.1 4.2h-6.2z" fill="#fff"/></g>"""
@@ -81,3 +78,6 @@ shot(light(ART + SOLO), 388, 820, "").save(os.path.join(HERE, "art-sang.png")); 
 sheet = shot("".join(f'<g transform="translate({i % 4 * 100} {i // 4 * 100})">{b}</g>' for i, b in enumerate(W.values())), 400, 300, "")
 for i, n in enumerate(W): sheet.crop((i % 4 * 200, i // 4 * 200, i % 4 * 200 + 200, i // 4 * 200 + 200)).save(os.path.join(HERE, f"weather-{n}.png"))
 sheet.save(os.path.join(sys.argv[1], "sheet.png")) if len(sys.argv) > 1 else None
+more = (cell(7, cloud(10, 22, 1.05, "cl")), cell(8, cloud(10, 22, 1.05, "dk")), cell(9, moon(50, 50, 1.25)), cell(10, '<path d="M54 22l-17 27h13l-8 27 25-33h-13l9-21z" fill="url(#sun)" filter="url(#sh)"/>'))
+shot(SPRITES + "".join(more), 400, 300, "").save(os.path.join(HERE, "hinh.png"))
+open(os.path.join(HERE, "luoi.txt"), "w").write("".join(str(d[1]) for d in days))

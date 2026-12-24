@@ -491,6 +491,17 @@ impl App {
             let entry = self.entries.get(index)?;
             Some((entry.id.clone()?, entry.role, *state.rects.get(index)?))
         });
+        Ok(Some(self.menu_request(stage, target_entry, self.cursor)))
+    }
+
+    /// The menu of `target_entry`, or of the dock where there is none, on the
+    /// Dock that `stage` is, `cursor` along it.
+    pub(super) fn menu_request(
+        &self,
+        stage: &Stage,
+        target_entry: Option<(String, Role, Rect)>,
+        cursor: f32,
+    ) -> Outside {
         let gap = (stage.gap / 2.0).round() as i32;
         let stage_placement = stage.menu_placement();
 
@@ -517,7 +528,7 @@ impl App {
             None => {
                 let anchor = stage.beside(
                     Rect {
-                        x: self.cursor,
+                        x: cursor,
                         y: 0.0,
                         width: 0.0,
                         height: stage.layout.height,
@@ -544,14 +555,14 @@ impl App {
             }
         };
 
-        Ok(Some(Outside::Menu(MenuRequest {
+        Outside::Menu(MenuRequest {
             gfx: self.gfx.clone(),
             target,
             items,
             anchor,
             placement: stage_placement,
             look: crate::appearance::current(),
-        })))
+        })
     }
 
     /// The menu of a dock item, the app's prepared End Task and what its jump

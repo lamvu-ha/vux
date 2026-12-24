@@ -624,7 +624,40 @@ pub fn monitors() -> Vec<Monitor> {
         })
         .collect();
     all.sort_by_key(|monitor| primary.is_none_or(|primary| primary.screen != monitor.screen));
+    all.extend(pretended());
     all
+}
+
+/// Displays that are not there, for trying several out on a PC with one, as
+/// the desktop companion does: `MACUI_MAN="x,y,width,height;..."`.
+pub(crate) fn pretended() -> Vec<Monitor> {
+    let Ok(list) = std::env::var("MACUI_MAN") else {
+        return Vec::new();
+    };
+    let Some(primary) = primary_monitor() else {
+        return Vec::new();
+    };
+    let tall = (primary.screen.bottom - primary.screen.top) as f32;
+    list.split(';')
+        .filter_map(|one| {
+            let mut numbers = one.split(',').filter_map(|n| n.trim().parse::<i32>().ok());
+            let (left, top) = (numbers.next()?, numbers.next()?);
+            let (width, height) = (numbers.next()?, numbers.next()?);
+            Some(Monitor {
+                screen: RECT {
+                    left,
+                    top,
+                    right: left + width,
+                    bottom: top + height,
+                },
+                work_left: left,
+                work_top: top,
+                work_right: left + width,
+                work_bottom: top + height,
+                scale: primary.scale * height as f32 / tall,
+            })
+        })
+        .collect()
 }
 
 /// The Windows edition, release and full build for a bug report, e.g.

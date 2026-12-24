@@ -17,15 +17,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PM_NOREMOVE,
-    PeekMessageW, PostMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-    WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
+    CallNextHookEx, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HC_ACTION, KBDLLHOOKSTRUCT,
+    LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW, PostThreadMessageW, SetTimer,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
+    WM_TIMER,
 };
 
 /// A key no keyboard has. Windows opens Start only for a Windows key released
 /// with nothing pressed in between, so this is pressed in between.
 const MASK: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 const SEARCH_KEY: u16 = b'S' as u16;
+/// Marks the Windows-key release sent here, so that it is not taken for one of
+/// another program's.
+const OURS: usize = 0x4D75_656C;
+/// Windows removes a hook without a word once it has been too slow, as when the
+/// PC was busy, and the key would open Start from then on: it is set anew this
+/// often.
+const RENEW_MS: u32 = 20_000;
 
 /// Whether the Windows key held down is still on its own, or consumed by `Win+S`.
 #[derive(Default)]
@@ -131,10 +139,32 @@ fn stroke(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: key,
                 dwFlags: flags,
+                dwExtraInfo: OURS,
                 ..Default::default()
             },
         },
     }
+}
+
+/// Whether the keyboard is driving another PC through `PowerToys`' Mouse Without
+/// Borders, whose own window is then in front: the keys are for that PC.
+fn drives_another_pc() -> bool {
+    let mut class = [0u16; 32];
+    // SAFETY: Read-only queries of the window in front, into a local buffer.
+    let pid = unsafe {
+        let front = GetForegroundWindow();
+        if GetClassNameW(front, &mut class) <= 0 {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(front, Some(&mut pid));
+        pid
+    };
+    String::from_utf16_lossy(&class).starts_with("WindowsForms10.")
+        && crate::tracker::process_image(pid).is_some_and(|path| {
+            path.to_ascii_lowercase()
+                .ends_with("\\powertoys.mousewithoutbordershelper.exe")
+        })
 }
 
 /// Releases the Windows key in place of the release being held back, with the
@@ -178,8 +208,9 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         // SAFETY: For this hook, lparam points at the key's details.
         let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let key = event.vkCode as u16;
-        // Windows keys sent by programs keep opening Start (including the dock's
-        // Start button). An injected MASK from another hook means the current
+        // Windows keys sent by other programs count too: Mouse Without Borders,
+        // remote desktops and key remappers all type that way. Only the release
+        // sent below does not. An injected MASK from another hook means the current
         // Windows-key press was already consumed (e.g. `Win+S`), so clear `alone`.
         let sent = event.flags.contains(LLKHF_INJECTED);
         let message = wparam.0 as u32;
@@ -188,7 +219,9 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
             if pressed {
                 STATE.with_borrow_mut(|state| state.tap.mark_masked());
             }
-        } else if !(sent && is_windows(key)) {
+        } else if !(sent && event.dwExtraInfo == OURS)
+            && !(pressed && is_windows(key) && drives_another_pc())
+        {
             let (action, window, target_msg) = STATE.with_borrow_mut(|state| {
                 if pressed {
                     let others = [VK_CONTROL, VK_SHIFT, VK_MENU].into_iter().any(down);
@@ -284,11 +317,22 @@ impl WinKey {
             // and the hook is removed by the thread that set it.
             unsafe {
                 let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
-                let Ok(set) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) else {
+                let Ok(mut set) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) else {
                     return;
                 };
                 let _ = ready.send(GetCurrentThreadId());
-                while GetMessageW(&mut message, None, 0, 0).0 > 0 {}
+                SetTimer(None, 0, RENEW_MS, None);
+                while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                    let busy = STATE
+                        .with_borrow(|state| state.tap.held.is_some() || state.tap.swallow_search);
+                    if message.message == WM_TIMER
+                        && !(busy && (down(VK_LWIN) || down(VK_RWIN)))
+                        && let Ok(renewed) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0)
+                    {
+                        let _ = UnhookWindowsHookEx(set);
+                        set = renewed;
+                    }
+                }
                 let _ = UnhookWindowsHookEx(set);
             }
         });

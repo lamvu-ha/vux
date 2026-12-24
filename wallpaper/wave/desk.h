@@ -1,12 +1,14 @@
 // The user's own widgets: shared by desk.cpp (windows, menu, gallery) and kinds.cpp (what each one shows).
 #pragma once
 #include <algorithm>
+#include <atomic>
 #define UNICODE
 #define NOMINMAX
 #include <windows.h>
 #include <d2d1_1.h>
 #include <d3d11.h>
 #include <dcomp.h>
+#include <dwmapi.h>
 #include <dwrite.h>
 #include <dxgi1_3.h>
 #include <winrt/base.h>
@@ -32,6 +34,7 @@ struct Ink {
     Ptr<ID3D11Device> d3; Ptr<IDXGIFactory2> dxgi; Ptr<ID2D1Factory1> f2; Ptr<ID2D1Device> dev; Ptr<ID2D1DeviceContext> dc; Ptr<IDCompositionDevice> comp; Ptr<IDWriteFactory> dw;
     Ptr<ID2D1SolidColorBrush> one; std::map<Str, Ptr<IDWriteTextFormat>> fonts; Ptr<ID2D1StrokeStyle> round; Pic frost; std::map<Str, Pic> files;
     void open();
+    void flush() { Ptr<ID3D11DeviceContext> c; d3->GetImmediateContext(c.put()); c->Flush(); }      // to the graphics card now, not with the next Present
     ID2D1SolidColorBrush* ink(Col c) { one->SetColor(c); return one.get(); }
     Ptr<ID2D1LinearGradientBrush> fade(Col a, Col b, float x0, float y0, float x1, float y1);
     Ptr<ID2D1PathGeometry> shape(R r, float corner);                          // the skin's rounded corners
@@ -66,10 +69,12 @@ void changed(Widget* w, bool keep = false);         // draw it again; keep: writ
 bool alive(Widget* w);
 Pixels picture(const Str& path, UINT w, UINT h);    // reads a picture and scales it to cover w x h
 std::vector<Str> askPictures(bool many);
-Pixels appIcon(const Str& id, UINT side);
+Pixels appIcon(const Str& id, UINT side); Pixels fileIcon(const Str& path, UINT side);
 
 // ---- shared drawing (desk.cpp) ----
 extern Ink g; extern float u, SW;                   // pixels in a unit, and the width of the screen in units
+extern RECT scr;                                    // the screen these are of: the main one, except while something on another is handled
+struct On { RECT s = scr; float a = u, b = SW; On(const RECT& r) { if (r.bottom > r.top && r.right > r.left) { scr = r; u = (r.bottom - r.top) / 950.f; SW = (r.right - r.left) / u; } } On(const On&) = delete; ~On() { scr = s; u = a; SW = b; } };
 struct Surface {
     Ptr<IDXGISwapChain1> sc; Ptr<IDCompositionTarget> target; Ptr<IDCompositionVisual> visual; Ptr<ID2D1Bitmap1> page; UINT w, h;
     Surface(HWND wnd, UINT w, UINT h) : w(w), h(h) {
@@ -80,10 +85,41 @@ struct Surface {
     void begin() { g.dc->SetTarget(page.get()); g.dc->BeginDraw(); g.dc->SetTransform(D2D1::Matrix3x2F::Identity()); g.dc->Clear(D2D1::ColorF(0, 0, 0, 0)); g.dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); }
     void end() { check_hresult(g.dc->EndDraw()); g.dc->SetTarget(nullptr); check_hresult(sc->Present(0, 0)); }
 };
+// ---- windows of ours made of several visuals (mission.cpp, switch.cpp) ----
+struct Sheet {                                      // a page of ours among the visuals
+    Ptr<IDXGISwapChain1> sc; Pic page; Ptr<IDCompositionVisual2> visual; UINT w = 0, h = 0;
+    void make(IDCompositionDevice2* d, UINT W, UINT H) {
+        w = std::max(1u, W); h = std::max(1u, H); DXGI_SWAP_CHAIN_DESC1 s{}; s.Width = w; s.Height = h; s.Format = DXGI_FORMAT_B8G8R8A8_UNORM; s.SampleDesc.Count = 1; s.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; s.BufferCount = 2; s.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL; s.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED; s.Scaling = DXGI_SCALING_STRETCH;
+        check_hresult(g.dxgi->CreateSwapChainForComposition(g.d3.get(), &s, nullptr, sc.put())); check_hresult(d->CreateVisual(visual.put())); check_hresult(visual->SetContent(sc.get())); Ptr<IDXGISurface> f; check_hresult(sc->GetBuffer(0, __uuidof(IDXGISurface), f.put_void()));
+        auto p = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)); check_hresult(g.dc->CreateBitmapFromDxgiSurface(f.get(), &p, page.put()));
+    }
+    template <class F> void draw(F f) { g.dc->SetTarget(page.get()); g.dc->BeginDraw(); g.dc->SetTransform(D2D1::Matrix3x2F::Identity()); g.dc->Clear(D2D1::ColorF(0, 0, 0, 0)); g.dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); f(); check_hresult(g.dc->EndDraw()); g.dc->SetTarget(nullptr); check_hresult(sc->Present(0, 0)); }
+};
+struct Thumb {                                       // a window's own picture, kept live by Windows
+    HTHUMBNAIL id = nullptr; Ptr<IDCompositionVisual2> visual; SIZE size{};
+    ~Thumb() { if (id) DwmUnregisterThumbnail(id); }
+};
+std::unique_ptr<Thumb> thumb(HWND h, HWND on, IDCompositionDesktopDevice* dev);
+D2D_MATRIX_3X2_F put(float x, float y, float k, float ky = 0); void rounded(IDCompositionRectangleClip* c, float w, float h, float r);
 struct At { D2D1_MATRIX_3X2_F was; At(D2D1::Matrix3x2F m) { g.dc->GetTransform(&was); g.dc->SetTransform(m * *(D2D1::Matrix3x2F*)&was); } ~At() { g.dc->SetTransform(was); } };
 D2D1::Matrix3x2F move(float x, float y);
 void rim(R b, float r, float a); void shadow(R b, float r, float a); float ease(double t);
 void glassOver(R b, float r, Col tint, float a, ID2D1Bitmap1* back);
 Pic freeze();                                       // the screen as it is now, blurred
 // ---- the cards of the menu bar (bar.cpp) ----
+// ---- Mission Control (mission.cpp) ----
+void missionKeys(); void missionToggle(bool instead); void missionLeave(); bool missionFrame(double t); bool missionOpen(); void missionLost();
+bool app(HWND h, bool any = false); DWORD hidden(HWND h); Str key(HWND h, bool& id); void pressKeys(std::initializer_list<WORD> k);
+// ---- the Applications panel (apps.cpp) ----
+void panelToggle(bool instead = false); void appUsed(const Str& key); HWND beforeStart(); void startBack(); bool panelFrame(); bool panelOpen(); void panelLost(); void takeKeys(HWND h); Str fold(const Str& s);
+// ---- things with a mass (rings.cpp, live.cpp, pills.cpp) ----
+struct Spring { float x = 0, v = 0; void step(float to, float w, float damp, float dt) { v += ((to - x) * w * w - 2 * damp * w * v) * dt; x += v * dt; } };
+inline Col mix(Col a, Col b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t}; }
+inline Col thin(Col c, float a) { c.a *= a; return c; }
+std::string fetchText(const wchar_t* host, const Str& path); Str panelValue(const wchar_t* name);      // kinds.cpp
+void rings(); void live(); bool panelSeen(HWND panel, float u);     // panelSeen: whether any of the skin can be seen, live.cpp
+// ---- the windows of Alt+Tab (switch.cpp) ----
+enum { ROW = WM_APP + 6, PANEL = WM_APP + 7, ROW_NEXT = 1, ROW_BACK, ROW_WINDOW, ROW_PICK, ROW_LEAVE, ROW_FRONT, ROW_UP, ROW_DOWN };
+extern std::atomic<HWND> mirrored; bool mirrorStart(HWND h); void rowMirror(const std::vector<Str>& names, int at); void rowMirrorEnd(); void rowBack(HWND from);      // Windows' own switcher, shown as ours: mirror.cpp
+extern std::atomic<bool> rowHeld; void rowKey(int what, HWND h); bool rowFrame(); bool rowOpen(); void rowLost();
 void card(int kind, int x, int y); bool cardFrame(double t); bool cardOpen(); void cardLost();

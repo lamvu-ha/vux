@@ -17,9 +17,9 @@ mod ko;
 mod pt;
 mod ru;
 mod tr;
+mod vi;
 mod zh;
 
-#[cfg(test)]
 pub use en::STRINGS as ENGLISH;
 
 /// Windows settings pages that can be searched for, in the order of the names
@@ -158,7 +158,8 @@ pub fn for_language(language: Language) -> &'static Strings {
 fn catalog(language: UiLanguage) -> &'static Strings {
     match language {
         UiLanguage::Spanish => &es::STRINGS,
-        UiLanguage::English => &en::STRINGS,
+        // This build's menu bar speaks Vietnamese wherever Muelle has only English.
+        UiLanguage::English => &vi::STRINGS,
         UiLanguage::French => &fr::STRINGS,
         UiLanguage::German => &de::STRINGS,
         UiLanguage::Chinese => &zh::STRINGS,

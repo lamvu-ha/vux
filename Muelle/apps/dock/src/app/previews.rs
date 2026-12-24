@@ -2,9 +2,9 @@
 
 use anyhow::Result;
 use muelle_config::WindowPreviews;
-use muelle_core::magnify::magnify;
+use muelle_core::{layout::Rect, magnify::magnify};
 use windows::Win32::{
-    Foundation::POINT,
+    Foundation::{HWND, POINT},
     UI::WindowsAndMessaging::{GetCursorPos, KillTimer, SetTimer},
 };
 
@@ -14,8 +14,8 @@ use crate::{
 };
 
 use super::{
-    App, HIDE_DELAY_MS, HIDE_TIMER, PREVIEW_DWELL_MS, PREVIEW_SWITCH_MS, PREVIEW_TIMER, Role,
-    window_of,
+    App, Entry, HIDE_DELAY_MS, HIDE_TIMER, PREVIEW_DWELL_MS, PREVIEW_SWITCH_MS, PREVIEW_TIMER, Role,
+    Stage, window_of,
 };
 
 impl App {
@@ -36,26 +36,25 @@ impl App {
         let index = self.hovered?;
         let entry = self.entries.get(index)?;
         let id = entry.id.as_deref()?;
-        let has_windows = match entry.role {
-            Role::App if entry.running => self
-                .windows
-                .iter()
-                .filter(|window| window.app_id == id)
-                .nth(0)
-                .is_some(),
+        self.has_windows(entry).then_some((id, index))
+    }
+
+    fn has_windows(&self, entry: &Entry) -> bool {
+        let Some(id) = entry.id.as_deref() else {
+            return false;
+        };
+        match entry.role {
+            Role::App if entry.running => self.windows.iter().any(|window| window.app_id == id),
             Role::Window => {
                 window_of(id).is_some_and(|hwnd| self.windows.iter().any(|w| w.hwnd == hwnd))
             }
             _ => false,
-        };
-        has_windows.then_some((id, index))
+        }
     }
 
-    /// What opens its previews after the pointer rests on it: the preview
-    /// target, as far as the settings let hovering open one (issue #156).
-    fn hover_target(&self) -> Option<(&str, usize)> {
-        let (id, index) = self.preview_target()?;
-        let shown = match self.config.window_previews {
+    /// Whether the settings let hovering open the previews of `id` (issue #156).
+    fn hover_shows(&self, id: &str) -> bool {
+        match self.config.window_previews {
             WindowPreviews::Always => true,
             // A minimized window's own tile has just the one.
             WindowPreviews::Multiple => self
@@ -65,11 +64,155 @@ impl App {
                 .nth(1)
                 .is_some(),
             WindowPreviews::Never => false,
+        }
+    }
+
+    /// The icon under the pointer on another display's Dock and its place, if
+    /// it has windows to show.
+    fn mirror_preview_target(&self, hwnd: HWND) -> Option<(String, Rect)> {
+        if self.menu_open || self.switching || self.drag.is_some() || self.drag_over {
+            return None;
+        }
+        let mirror = self.dock_mirrors.iter().find(|m| m.input == hwnd)?;
+        if !mirror.hovering || mirror.fullscreen {
+            return None;
+        }
+        let stage = mirror.stage.as_ref()?;
+        let index = mirror.hovered?;
+        let entry = stage.key.entries.get(index)?;
+        let state = magnify(
+            &stage.layout,
+            mirror.cursor,
+            mirror.amount.value,
+            &stage.magnifier,
+        );
+        let rect = *state.rects.get(index)?;
+        self.has_windows(entry)
+            .then(|| entry.id.clone().map(|id| (id, rect)))
+            .flatten()
+    }
+
+    /// `aim_preview` for the Dock on another display.
+    pub(super) fn aim_mirror_preview(&mut self, hwnd: HWND) {
+        if let Some(quiet) = &self.preview_quiet {
+            let under = self
+                .dock_mirrors
+                .iter()
+                .find(|m| m.input == hwnd)
+                .and_then(|m| m.stage.as_ref()?.key.entries.get(m.hovered?)?.id.as_ref());
+            if under == Some(quiet) {
+                self.cancel_preview_dwell();
+                return;
+            }
+            self.preview_quiet = None;
+        }
+        let target = self
+            .mirror_preview_target(hwnd)
+            .map(|(id, _)| id)
+            .filter(|id| self.hover_shows(id));
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|view| target.as_ref().is_none_or(|id| *id == view.app_id))
+        {
+            self.cancel_preview_dwell();
+            return;
+        }
+        if target.is_some() && target == self.preview_candidate {
+            return;
+        }
+        self.cancel_preview_dwell();
+        if target.is_some() {
+            let dwell = if self.preview.is_some() {
+                PREVIEW_SWITCH_MS
+            } else {
+                PREVIEW_DWELL_MS
+            };
+            // SAFETY: The timer belongs to our UI window.
+            unsafe { SetTimer(Some(self.input), PREVIEW_TIMER, dwell, None) };
+            self.preview_candidate = target;
+            self.preview_mirror = Some(hwnd.0 as isize);
+        }
+    }
+
+    /// `show_windows_on_click` for the Dock on another display.
+    pub(super) fn show_mirror_windows_on_click(&mut self, id: &str, hwnd: HWND) -> bool {
+        if !self.config.click_shows_windows || self.preview_windows(id).len() < 2 {
+            return false;
+        }
+        if self.preview.as_ref().is_some_and(|view| view.app_id == id) {
+            return true;
+        }
+        let Some((_, rect)) = self
+            .mirror_preview_target(hwnd)
+            .filter(|(target, _)| target == id)
+        else {
+            return false;
         };
-        shown.then_some((id, index))
+        self.cancel_preview_dwell();
+        if let Err(error) = self.show_mirror_preview(id.to_owned(), rect, hwnd) {
+            muelle_shell::log::line(&format!("selector de ventanas al hacer clic: {error:#}"));
+        }
+        self.preview.is_some()
+    }
+
+    fn show_mirror_preview(&mut self, id: String, rect: Rect, hwnd: HWND) -> Result<()> {
+        let Some(stage) = self
+            .dock_mirrors
+            .iter()
+            .find(|m| m.input == hwnd)
+            .and_then(|m| m.stage.as_ref())
+        else {
+            return Ok(());
+        };
+        let (at, scale) = (Self::preview_anchor(stage, rect), stage.scale);
+        self.present_preview(id, &at, scale)?;
+        let open = self.preview.is_some();
+        if let Some(mirror) = self.dock_mirrors.iter_mut().find(|m| m.input == hwnd) {
+            mirror.previewing = open;
+            mirror.render()?;
+        }
+        Ok(())
+    }
+
+    fn preview_anchor(stage: &Stage, rect: Rect) -> multi_window_view::Anchor {
+        multi_window_view::Anchor {
+            icon: stage.screen_rect(rect),
+            screen: stage.key.screen,
+            edge: stage.frame.edge,
+        }
+    }
+
+    /// What opens its previews after the pointer rests on it: the preview
+    /// target, as far as the settings let hovering open one (issue #156).
+    fn hover_target(&self) -> Option<(&str, usize)> {
+        let (id, index) = self.preview_target()?;
+        self.hover_shows(id).then_some((id, index))
+    }
+
+    /// A click on an icon has chosen: as on the Windows taskbar, its previews
+    /// stay away until the pointer leaves the icon and comes back. The pointer
+    /// still rests there, and they would open again over the window that the
+    /// click brings up, close as it comes to the front, and open once more.
+    pub(super) fn quiet_preview(&mut self, id: &str) {
+        self.cancel_preview_dwell();
+        self.preview_quiet = Some(id.to_owned());
     }
 
     pub(super) fn aim_preview(&mut self) {
+        // While a button is down nothing is a target; the icon under the
+        // pointer is what tells whether it moved on.
+        if self.preview_quiet.is_some() {
+            let under = self
+                .hovered
+                .and_then(|index| self.entries.get(index))
+                .and_then(|entry| entry.id.as_deref());
+            if under == self.preview_quiet.as_deref() {
+                self.cancel_preview_dwell();
+                return;
+            }
+            self.preview_quiet = None;
+        }
         let target = self.hover_target().map(|(id, _)| id);
         if self
             .preview
@@ -99,6 +242,7 @@ impl App {
     }
 
     pub(super) fn cancel_preview_dwell(&mut self) {
+        self.preview_mirror = None;
         if self.preview_candidate.take().is_some() {
             // SAFETY: The one-shot dwell belongs to our UI window.
             unsafe {
@@ -131,9 +275,21 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.input), PREVIEW_TIMER);
         }
+        let mirror = self.preview_mirror.take();
         let Some(candidate) = self.preview_candidate.take() else {
             return Ok(());
         };
+        if let Some(window) = mirror {
+            let hwnd = HWND(window as *mut _);
+            // SAFETY: Read-only hit test.
+            let under = unsafe { windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(point) };
+            return match self.mirror_preview_target(hwnd) {
+                Some((id, rect)) if id == candidate && under == hwnd => {
+                    self.show_mirror_preview(id, rect, hwnd)
+                }
+                _ => Ok(()),
+            };
+        }
         let Some((id, index)) = self.hover_target() else {
             return Ok(());
         };
@@ -198,8 +354,19 @@ impl App {
             self.amount.value,
             &stage.magnifier,
         );
-        let rect = &state.rects[index];
-        let anchor = stage.screen_rect(*rect);
+        let (at, scale) = (
+            Self::preview_anchor(stage, state.rects[index]),
+            stage.scale,
+        );
+        self.present_preview(candidate, &at, scale)
+    }
+
+    fn present_preview(
+        &mut self,
+        candidate: String,
+        at: &multi_window_view::Anchor,
+        scale: f32,
+    ) -> Result<()> {
         let windows = self.preview_windows(&candidate);
         if windows.is_empty() {
             return Ok(());
@@ -208,12 +375,8 @@ impl App {
             &self.gfx,
             candidate,
             windows,
-            &multi_window_view::Anchor {
-                icon: anchor,
-                screen: stage.key.screen,
-                edge: stage.frame.edge,
-            },
-            stage.scale,
+            at,
+            scale,
             Theme::new(crate::appearance::current()),
         )?;
         // Replacing an open view swaps the cards instead of opening again.
@@ -448,6 +611,28 @@ mod preview_order_tests {
             app.preview_candidate.is_none(),
             "leaving cancels the neighboring icon's dwell"
         );
+        // A click closes the previews; the pointer still on the icon must not
+        // open them again, but does after a visit elsewhere.
+        let picker = app.preview.take();
+        app.hovering = true;
+        app.hovered = Some(1);
+        app.quiet_preview("editor");
+        app.aim_preview();
+        assert!(app.preview_candidate.is_none(), "just clicked");
+        app.hovered = Some(0);
+        app.aim_preview();
+        assert_eq!(app.preview_candidate.as_deref(), Some("putty"));
+        app.hovered = Some(1);
+        app.aim_preview();
+        assert_eq!(app.preview_candidate.as_deref(), Some("editor"));
+        app.quiet_preview("editor");
+        app.on_mouse_leave()?;
+        app.hovering = true;
+        app.aim_preview();
+        assert_eq!(app.preview_candidate.as_deref(), Some("editor"));
+        app.cancel_preview_dwell();
+        app.hovering = false;
+        app.preview = picker;
         // Reuse the same open picker as sessions appear/disappear. The old
         // implementation closed it even though the app's icon did not move.
         app.preview_order.update(&app.windows);

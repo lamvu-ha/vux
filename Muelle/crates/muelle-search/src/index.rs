@@ -14,7 +14,7 @@ use muelle_config::SearchConfig;
 
 use crate::search::{Entry, Kind};
 use crate::shell;
-use crate::strings::{PAGES, Strings};
+use crate::strings::{ENGLISH, PAGES, Strings};
 
 /// Upper bound on indexed files and folders, which keeps typing responsive.
 const MAX_FILES: usize = 200_000;
@@ -25,11 +25,13 @@ pub const OWN_SETTINGS: &str = "muelle:search-settings";
 /// Windows settings pages, plus the search window's own settings.
 pub fn settings(strings: &Strings) -> Vec<Entry> {
     let own = Entry::new(Kind::Setting, strings.own_settings, OWN_SETTINGS)
-        .with_note(strings.own_settings_note);
+        .with_note(strings.own_settings_note)
+        .with_alias(ENGLISH.own_settings);
     PAGES
         .iter()
         .zip(strings.pages)
-        .map(|(&uri, name)| Entry::new(Kind::Setting, name, uri))
+        .zip(ENGLISH.pages)
+        .map(|((&uri, name), english)| Entry::new(Kind::Setting, name, uri).with_alias(english))
         .chain([own])
         .collect()
 }

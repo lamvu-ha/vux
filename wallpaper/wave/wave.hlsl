@@ -1,12 +1,16 @@
 // Light waves between the back and front layers of the wallpaper.
 // Coordinates are those of the 1280x800 page.
 Texture2D back : register(t0); Texture2D front : register(t1); Texture2D glow : register(t2); SamplerState smp : register(s0);
-cbuffer C : register(b0) { float2 size; float t; float unused; };
+cbuffer C : register(b0) { float2 size; float t; float sheen; };       // sheen: 1 without the light over the slabs, 2 with it everywhere, for finding out what moves
+cbuffer Spots : register(b1) { float4 place[512]; };   // the pieces to draw, as shares of the screen
 
 // The picture fills screens of any shape, cut at the edges as Windows' "Fill" does.
 float2 page(float2 at) { float2 k = size / max(size.x / 1280, size.y / 800) / float2(1280, 800); return .5 + (at / size - .5) * k; }
 
-float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 2 ? 3 : -1, i == 1 ? 3 : -1, 0, 1); }
+float4 vs(uint i : SV_VertexID, uint n : SV_InstanceID) : SV_Position
+{
+    float4 r = place[n]; return float4((i & 1 ? r.z : r.x) * 2 - 1, 1 - (i >> 1 ? r.w : r.y) * 2, 0, 1);
+}
 
 float gauss(float x) { return exp(-x * x); }
 
@@ -74,7 +78,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target
     // The slabs in front catch the light as it passes.
     float lum = dot(f.rgb, float3(.3, .5, .2));
     float at = frac(t / 9) * 2300 - 350;
-    float sweep = gauss((p.x + p.y * .55 - at) / 95);
+    float sweep = sheen > 1.5 ? 1 : sheen > .5 ? 0 : gauss((p.x + p.y * .55 - at) / 95);
     f.rgb += f.rgb * sweep * (.22 + .62 * smoothstep(.10, .45, lum));
     f.rgb += f.a * float3(.10, .018, .022) * sweep * smoothstep(.02, .08, lum);
 

@@ -980,6 +980,12 @@ pub(crate) struct App {
     hovering: bool,
     hovered: Option<usize>,
     preview_candidate: Option<String>,
+    /// The Dock on another display whose icon `preview_candidate` is, by its
+    /// input window; none for the main one.
+    preview_mirror: Option<isize>,
+    /// The icon just clicked: hovering opens no previews of it again until the
+    /// pointer has been elsewhere (see `App::quiet_preview`).
+    preview_quiet: Option<String>,
     preview: Option<MultiWindowView>,
     /// A group's apps, unfolded above it after a click.
     group_view: Option<GroupView>,

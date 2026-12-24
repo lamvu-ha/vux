@@ -191,7 +191,7 @@ impl App {
         } else {
             Vec::new()
         };
-        let menus = self.menu_open || self.start_open;
+        let menus = self.menu_open || self.start_open || self.preview.is_some();
         let omega = self.config.dock_auto_hide_speed.omega();
         let mut changed = false;
         for mirror in &mut self.dock_mirrors {

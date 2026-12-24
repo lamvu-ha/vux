@@ -95,7 +95,7 @@ fn launcher_beside(image: &str) -> Option<String> {
 pub fn is_desktop_layer(hwnd: isize) -> bool {
     matches!(
         class_name(HWND(hwnd as *mut _)).as_str(),
-        "Progman" | "WorkerW" | "Shell_TrayWnd" | "RainmeterMeterWindow" | "MacUIWidget"
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "RainmeterMeterWindow" | "MacUIWidget" | "MacUITwin"
     )
 }
 

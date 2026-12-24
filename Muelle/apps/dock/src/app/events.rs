@@ -482,9 +482,13 @@ pub fn menu_bar_music_char(unit: u16) {
     });
 }
 /// The companion opened a card or a menu under the bar, or closed it (0).
-pub fn menu_bar_card_state(code: usize) {
+pub fn menu_bar_card_state(window: isize, code: usize) {
     with_app("tarjeta de la barra", |app| match &mut app.menubar {
-        Some(bar) => bar.card_state(&app.gfx, code),
+        Some(bar) => {
+            let gfx = &app.gfx;
+            bar.bar_mut(window)
+                .map_or(Ok(()), |bar| bar.card_state(gfx, code))
+        }
         None => Ok(()),
     });
 }

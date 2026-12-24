@@ -190,7 +190,6 @@ impl App {
                     (0.08, 0.44)
                 };
                 let icon = match self.config.start_icon {
-                    _ if self.config.search.launchpad() => self.gfx.launchpad_brush(wanted, inset),
                     StartIcon::Tile => self.gfx.start_brush(wanted, inset, logo_fraction),
                     // With no tile, the logo spans most of the tile's place.
                     StartIcon::Logo => self
@@ -199,11 +198,7 @@ impl App {
                 }
                 .ok();
                 let (label, label_text) = kept.remove(id).unwrap_or_else(|| {
-                    let label_text = if self.config.search.launchpad() {
-                        "Launchpad".to_owned()
-                    } else {
-                        text().start.to_owned()
-                    };
+                    let label_text = text().start.to_owned();
                     (
                         self.gfx.label_brush(&label_text, scale, light, edge).ok(),
                         label_text,

@@ -149,7 +149,7 @@ static Lunar lunar(int d, int m, int y) {
 
 // ---- the card ----
 struct Hit { R r; std::function<void()> tap; std::function<void(float)> slide; float round; std::function<void()> menu = nullptr; };
-static struct Card { HWND wnd = nullptr; std::unique_ptr<Surface> on; Pic back, art; int artOf = -1, kind = 0; float x = 0, y = 0, w = 0, h = 0; double since = 0, closing = 0; bool dirty = false; std::vector<Hit> hits; float mx = -1, my = -1; int held = -1; ULONGLONG polled = 0; int ticks = 0; int year = 0, month = 0; HWND front = nullptr; std::map<int, float> knobs; bool gliding = false, quick = false; } c;
+static struct Card { HWND wnd = nullptr; RECT scr{}; std::unique_ptr<Surface> on; Pic back, art; int artOf = -1, kind = 0; float x = 0, y = 0, w = 0, h = 0; double since = 0, closing = 0; bool dirty = false; std::vector<Hit> hits; float mx = -1, my = -1; int held = -1; ULONGLONG polled = 0; int ticks = 0; int year = 0, month = 0; HWND front = nullptr; std::map<int, float> knobs; bool gliding = false, quick = false; } c;
 static double shut = 0; static int shutKind = 0; static const float SIDE = 26, UP = 8;
 static void again() { c.dirty = true; } bool cardOpen() { return c.wnd != nullptr; }
 static bool dry; static float Y; static R inner() { return {10, Y, c.w - 20, 0}; }
@@ -241,12 +241,12 @@ static void build() { if (c.kind >= APP) { menu(); Y += 10; return; } Y = 14; sw
 static void refresh(bool first) {
     int k = c.kind; if (k == BATTERY) { readMode(); if (first) facts.hogs.clear(), facts.hogsKnown = false; if (first || c.ticks % 4 == 0) readHogs(); } if (k == SOUND || k == CENTRE) if (c.held < 0) readSound(); if ((k == WIFI || k == CENTRE) && (first || c.ticks % 3 == 0)) readNets(k == WIFI && (first || c.ticks % 15 == 0)); if ((k == TOOTH || k == CENTRE) && (first || c.ticks % 3 == 0)) readGears(); readDark(); if (k == HIDDEN && (first || c.ticks % 4 == 0)) readIcons(); c.ticks++; c.dirty = true;
 }
-static void tell(int code) { static HWND bar = nullptr; if (!IsWindow(bar)) bar = FindWindowW(L"MuelleMenuBar", nullptr); if (bar) PostMessageW(bar, WM_APP + 60, code, 0); }        // Muelle keeps the icon lit
+static void tell(int code) { for (auto c : {L"MuelleMenuBar", L"MuelleMenuBarMirror"}) for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, c, nullptr));) { RECT s = screenOf(h); if (!code || EqualRect(&s, &scr)) PostMessageW(h, WM_APP + 60, code, 0); } }        // Muelle keeps the icon lit
 static void close() { HWND h = c.wnd; c = {}; facts.icons.clear(); facts.hogs.clear(); knob = nullptr; if (h) DestroyWindow(h); g.dev->ClearResources(); if (auto t = g.d3.try_as<IDXGIDevice3>()) t->Trim(); }
 void cardLost() { HWND h = c.wnd; if (h) tell(0); c = {}; facts.icons.clear(); facts.hogs.clear(); knob = nullptr; if (h) DestroyWindow(h); }
 static void leave() { if (c.wnd && !c.closing) { c.closing = clockNow(); shut = c.closing; shutKind = c.kind; tell(0); } }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (h != c.wnd || c.closing) return m == WM_MOUSEACTIVATE ? MA_ACTIVATE : DefWindowProcW(h, m, w, l); float x = GET_X_LPARAM(l) / u - SIDE, y = GET_Y_LPARAM(l) / u - UP;
+    if (h != c.wnd || c.closing) return m == WM_MOUSEACTIVATE ? MA_ACTIVATE : DefWindowProcW(h, m, w, l); On on(c.scr); float x = GET_X_LPARAM(l) / u - SIDE, y = GET_Y_LPARAM(l) / u - UP;
     auto at = [&] { for (int i = (int)c.hits.size(); i-- > 0;) if (c.hits[i].r.has(x, y)) return i; return -1; };
     switch (m) {
     case WM_MOUSEMOVE: { TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0}; TrackMouseEvent(&t); c.mx = x; c.my = y; if (c.held >= 0 && c.held < (int)c.hits.size() && c.hits[c.held].slide) c.hits[c.held].slide(x); c.dirty = true; return 0; }
@@ -267,20 +267,20 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 void card(int kind, int x, int y) {
     if (!kind) { leave(); return; } bool follow = kind > 0 && kind & 256; if (follow) { kind &= 255; if (!c.wnd || c.closing || c.kind == kind) return; }
     if (kind < 0) { if (!c.wnd) return; c.kind = -kind; c.hits.clear(); c.held = -1; c.ticks = 0; refresh(true); return; }
-    if ((kind > HIDDEN && kind < APP) || kind > LAST || (shutKind == kind && clockNow() - shut < .45)) return;          // the press on its own icon has closed it
+    if ((kind > HIDDEN && kind < APP) || kind > LAST || (shutKind == kind && clockNow() - shut < .45)) return; On on(screenAt({x, y})); x -= scr.left; y -= scr.top;          // the press on its own icon has closed it
     HWND front = GetForegroundWindow(); if (front == c.wnd && c.wnd) front = c.front; if (c.wnd) { if (c.kind == kind && !c.closing) { leave(); return; } } HWND old = c.wnd; Pic was = c.closing ? nullptr : c.back; c = {}; knob = nullptr;
     static bool known = false; if (!known) { WNDCLASSW k{}; k.lpfnWndProc = proc; k.hInstance = GetModuleHandleW(nullptr); k.lpszClassName = L"MacUICard"; k.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW); RegisterClassW(&k); known = true; }
-    c.kind = kind; c.front = front; if (kind >= APP) menuOf(kind); else c.w = kind == CENTRE ? 344 : kind == CALENDAR ? 336 : 320; bool list = kind >= APP; c.back = follow && was ? was : freeze(); c.quick = follow; float a = x / u, top = y / u + (list ? 3 : 6); c.x = std::clamp(list ? a : a - 34, 8.f, SW - 8 - c.w); c.y = top; int W = (int)((c.w + 2 * SIDE) * u), H = (int)((950 - top - 4) * u);
-    c.wnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"MacUICard", L"", WS_POPUP, (int)std::lround((c.x - SIDE) * u), (int)std::lround((c.y - UP) * u), W, H, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr); if (!c.wnd) { c = {}; if (old) DestroyWindow(old); return; }
+    c.kind = kind; c.front = front; c.scr = scr; if (kind >= APP) menuOf(kind); else c.w = kind == CENTRE ? 344 : kind == CALENDAR ? 336 : 320; bool list = kind >= APP; c.back = follow && was ? was : freeze(); c.quick = follow; float a = x / u, top = y / u + (list ? 3 : 6); c.x = std::clamp(list ? a : a - 34, 8.f, SW - 8 - c.w); c.y = top; int W = (int)((c.w + 2 * SIDE) * u), H = (int)((950 - top - 4) * u);
+    c.wnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"MacUICard", L"", WS_POPUP, scr.left + (int)std::lround((c.x - SIDE) * u), scr.top + (int)std::lround((c.y - UP) * u), W, H, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr); if (!c.wnd) { c = {}; if (old) DestroyWindow(old); return; }
     c.on = std::make_unique<Surface>(c.wnd, W, H); refresh(true); tell(kind); GetAsyncKeyState(VK_LBUTTON); GetAsyncKeyState(VK_RBUTTON); c.since = clockNow(); c.polled = GetTickCount64(); cardFrame(c.since); ShowWindow(c.wnd, SW_SHOW); SetForegroundWindow(c.wnd); if (old) DestroyWindow(old);
 }
 bool cardFrame(double t) {
-    if (!c.wnd) return false;
-    if (!c.closing) { bool down = false; for (int k : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON}) down |= GetAsyncKeyState(k) != 0; POINT p; GetCursorPos(&p); if (down && c.held < 0 && t - c.since > .15 && !R{c.x, c.y, c.w, c.h}.has(p.x / u, p.y / u)) leave(); if (GetTickCount64() - c.polled > 1000) { c.polled = GetTickCount64(); refresh(false); } }
+    if (!c.wnd) return false; On on(c.scr);
+    if (!c.closing) { bool down = false; for (int k : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON}) down |= GetAsyncKeyState(k) != 0; POINT p; GetCursorPos(&p); if (down && c.held < 0 && t - c.since > .15 && !R{c.x, c.y, c.w, c.h}.has((p.x - scr.left) / u, (p.y - scr.top) / u)) leave(); if (GetTickCount64() - c.polled > 1000) { c.polled = GetTickCount64(); refresh(false); } }
     float in = c.quick ? 1 : ease((clockNow() - c.since) / .20), out = c.closing ? (float)std::clamp((clockNow() - c.closing) / .13, 0., 1.) : 0; if (out >= 1) { close(); return false; } bool busy = in < 1 || c.closing; if (!c.dirty && !busy) return false;
     c.dirty = false; c.gliding = false; c.hits.clear(); { Ptr<ID2D1CommandList> l; check_hresult(g.dc->CreateCommandList(l.put())); g.dc->SetTarget(l.get()); g.dc->BeginDraw(); g.dc->SetTransform(D2D1::Matrix3x2F::Identity()); dry = true; build(); dry = false; check_hresult(g.dc->EndDraw()); g.dc->SetTarget(nullptr); }
     if (c.h == 0) c.h = Y; float goal = Y; c.h += (goal - c.h) * .35f; if (std::abs(goal - c.h) > .5f) busy = true; else c.h = goal;
     c.on->begin(); { At a(D2D1::Matrix3x2F::Scale(u, u)); At o(move(SIDE, UP)); float k = .94f + .06f * in, al = in * (1 - out); At z(D2D1::Matrix3x2F::Scale(k, k, {c.w * .5f, 0})); Ptr<ID2D1Layer> none; if (al < 1) g.dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), al), none.get());
-        R b{0, 0, c.w, c.h}; float round = c.kind >= APP ? 13.f : 24.f; shadow(b, round, 1); { At still(move(-c.x, -c.y)); glassOver({c.x, c.y, c.w, c.h}, round, facts.dark ? rgb(0x211b29, .82f) : rgb(0xf3f0f5, .80f), 1, c.back.get()); } g.dc->PushAxisAlignedClip(b.d(), D2D1_ANTIALIAS_MODE_ALIASED); build(); g.dc->PopAxisAlignedClip(); if (al < 1) g.dc->PopLayer(); }
+        R b{0, 0, c.w, c.h}; float round = c.kind >= APP ? 13.f : 24.f; shadow(b, round, 1); { At still(move(-c.x, -c.y)); glassOver({c.x, c.y, c.w, c.h}, round, facts.dark ? rgb(0x211b29, .82f) : rgb(0xffffff, .76f), 1, c.back.get()); } g.dc->PushAxisAlignedClip(b.d(), D2D1_ANTIALIAS_MODE_ALIASED); build(); g.dc->PopAxisAlignedClip(); if (al < 1) g.dc->PopLayer(); }
     c.on->end(); busy |= c.gliding; if (busy) c.dirty = true; return busy;
 }

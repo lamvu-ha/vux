@@ -144,6 +144,8 @@ impl Fixture {
             hovering: false,
             hovered: None,
             preview_candidate: None,
+            preview_mirror: None,
+            preview_quiet: None,
             preview: None,
             group_view: None,
             group_was_open: None,

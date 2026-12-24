@@ -41,7 +41,9 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
     /// Replaces the usual second line.
     note: Option<Box<str>>,
-    /// Lowercased name.
+    /// The same thing's name in another language, which finds it too.
+    alias: Option<Box<Entry>>,
+    /// Lowercased name, without accents.
     lower: String,
     /// Lowercased name with word boundaries (including camel case) as spaces.
     words: String,
@@ -59,7 +61,7 @@ impl Entry {
     pub fn new(kind: Kind, name: impl Into<String>, target: impl Into<String>) -> Self {
         let name = name.into();
         let target = target.into();
-        let lower = name.to_lowercase();
+        let lower = fold(&name);
         let words = split_words(&name);
         let compact: String = words.chars().filter(|&c| c != ' ').collect();
         let initials: String = words.split(' ').filter_map(|w| w.chars().next()).collect();
@@ -81,7 +83,13 @@ impl Entry {
             depth_penalty,
             is_uninstall,
             note: None,
+            alias: None,
         }
+    }
+
+    pub fn with_alias(mut self, name: &str) -> Self {
+        self.alias = Some(Box::new(Self::new(self.kind, name, "")));
+        self
     }
 
     pub fn with_modified(mut self, modified: Option<SystemTime>) -> Self {
@@ -114,10 +122,50 @@ impl Entry {
     }
 }
 
+/// The letter without its accent, so that "hinh" finds "Hình" and the reverse.
+/// Lowercase letters only. A mark that stands on its own is dropped.
+fn plain(c: char) -> Option<char> {
+    Some(match c {
+        '\0'..='\u{7f}' => c,
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ạ' | 'ả' | 'ấ' | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' => 'a',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+        'ď' | 'đ' => 'd',
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | 'ẹ' | 'ẻ' | 'ẽ' | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' => 'e',
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+        'ĥ' => 'h',
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ỉ' | 'ị' => 'i',
+        'ĵ' => 'j',
+        'ķ' => 'k',
+        'ĺ' | 'ļ' | 'ľ' => 'l',
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ō' | 'ŏ' | 'ő' | 'ơ' | 'ọ' | 'ỏ' | 'ố' | 'ồ' | 'ổ' | 'ỗ' | 'ộ' | 'ớ' | 'ờ' | 'ở' | 'ỡ' | 'ợ' => 'o',
+        'ŕ' | 'ŗ' | 'ř' => 'r',
+        'ś' | 'ŝ' | 'ş' | 'š' => 's',
+        'ţ' | 'ť' => 't',
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ư' | 'ụ' | 'ủ' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => 'u',
+        'ŵ' => 'w',
+        'ý' | 'ÿ' | 'ŷ' | 'ỳ' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        '\u{300}'..='\u{36f}' => return None,
+        _ => c,
+    })
+}
+
+/// Lowercased, without accents.
+fn fold(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter_map(plain)
+        .collect()
+}
+
 fn split_words(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 4);
     let mut previous: Option<char> = None;
     for c in name.chars() {
+        if matches!(c, '\u{300}'..='\u{36f}') {
+            continue;
+        }
         if !c.is_alphanumeric() {
             if !out.is_empty() && !out.ends_with(' ') {
                 out.push(' ');
@@ -127,7 +175,7 @@ fn split_words(name: &str) -> String {
             if camel && !out.ends_with(' ') {
                 out.push(' ');
             }
-            out.extend(c.to_lowercase());
+            out.extend(c.to_lowercase().filter_map(plain));
         }
         previous = Some(c);
     }
@@ -147,7 +195,8 @@ struct PreparedQuery<'a> {
 }
 
 impl<'a> PreparedQuery<'a> {
-    fn new(query: &'a str, history: &'a History) -> Self {
+    /// `query` is folded; `typed` is as it was typed, which the history knows.
+    fn new(query: &'a str, typed: &str, history: &'a History) -> Self {
         let mut alnum = String::with_capacity(query.len());
         let mut alnum_sep_only = true;
         let mut char_len = 0usize;
@@ -171,14 +220,19 @@ impl<'a> PreparedQuery<'a> {
             tokens,
             char_len,
             starts_with_unins: query.starts_with("unins"),
-            chosen_target: history.chosen_for(query),
+            chosen_target: history.chosen_for(typed),
             has_uses: history.has_uses(),
         }
     }
 }
 
-/// How well `q` (already lowercased and trimmed) matches the entry's name.
+/// How well `q` (already folded and trimmed) matches the entry.
 fn match_score(q: &PreparedQuery<'_>, entry: &Entry) -> Option<i32> {
+    let alias = entry.alias.as_ref().and_then(|a| name_score(q, a));
+    name_score(q, entry).max(alias)
+}
+
+fn name_score(q: &PreparedQuery<'_>, entry: &Entry) -> Option<i32> {
     let query = q.query;
     let name = entry.lower.as_str();
     if name == query {
@@ -561,7 +615,7 @@ fn badge(query: &str, entry: &Entry, history: &History) -> Option<String> {
         return Some(query.to_string());
     }
     let named = matches!(entry.kind, Kind::App | Kind::Setting);
-    (named && length >= 2 && entry.initials.starts_with(query))
+    (named && length >= 2 && entry.initials.starts_with(&fold(query)))
         .then(|| entry.initials.chars().take(MAX_BADGE).collect())
 }
 
@@ -648,7 +702,8 @@ fn category_results(
         .find(|&(k, _)| k == kind)
         .map_or(strings.top_hit, |(_, label)| label);
     let query = text.to_lowercase();
-    let prepared = PreparedQuery::new(&query, history);
+    let folded = fold(&query);
+    let prepared = PreparedQuery::new(&folded, &query, history);
     let mut top = TopK::new(extras.max_rows);
     scan(&prepared, entries, |entry, score| {
         if entry.kind == kind && entry_allowed(entry, config) {
@@ -764,7 +819,8 @@ fn general_results<'a>(
         rows.push(row(strings.website, Entry::new(Kind::Url, text, url)));
     }
 
-    let prepared = PreparedQuery::new(&query, history);
+    let folded = fold(&query);
+    let prepared = PreparedQuery::new(&folded, &query, history);
     // Keep at most `limit + 1` best matches per section so removing the single
     // overall top hit still leaves up to `limit` items for each section.
     let mut buckets: [TopK<'a>; SECTIONS.len()] = SECTIONS.map(|(_, limit)| TopK::new(limit + 1));
@@ -987,6 +1043,24 @@ mod tests {
                 }],
             }],
         }
+    }
+
+    #[test]
+    fn names_are_found_with_or_without_accents_and_in_either_language() {
+        let history = History::default();
+        let score = |typed: &str, entry: &Entry| {
+            let folded = fold(typed);
+            match_score(&PreparedQuery::new(&folded, typed, &history), entry)
+        };
+        let screen = Entry::new(Kind::Setting, "Màn hình", "x").with_alias("Display");
+        for typed in ["man hinh", "màn hình", "Màn Hình", "ma\u{300}n", "display"] {
+            assert!(score(typed, &screen) >= Some(800), "{typed}");
+        }
+        let file = Entry::new(Kind::File, "Hop dong dat Da Nang.pdf", "x");
+        assert!(score("hợp đồng", &file) >= Some(800));
+        assert!(score("đà nẵng", &file) >= Some(500));
+        assert_eq!(score("sound", &file), None);
+        assert_eq!(fold("ĐƯỜNG Ắ ử ß 日本"), "duong a u ß 日本");
     }
 
     #[test]

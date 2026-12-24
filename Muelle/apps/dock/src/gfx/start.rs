@@ -106,64 +106,6 @@ impl Gfx {
         })
     }
 
-    /// macOS's Launchpad: a light tile with three rows of small app icons,
-    /// shown while the launcher takes Start's place.
-    pub fn launchpad_brush(&self, side: u32, margin: f32) -> Result<CompositionSurfaceBrush> {
-        const APPS: [u32; 9] = [
-            0xFF5F57, 0xFF9F0A, 0xFFD60A, 0x34C759, 0x30B0C7, 0x0A84FF, 0x5E5CE6, 0xBF5AF2,
-            0xFF375F,
-        ];
-        let size = side as f32;
-        self.draw(side, side, |dc| {
-            let inset = size * margin;
-            let tile = size - 2.0 * inset;
-            let stop = |position: f32, color: u32| D2D1_GRADIENT_STOP {
-                position,
-                color: hex(color),
-            };
-            // SAFETY: Brushes live for the duration of the drawing calls.
-            unsafe {
-                let collection = dc.CreateGradientStopCollection(
-                    &[stop(0.0, 0xF7F7F9), stop(1.0, 0xCFD2D8)],
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                    D2D1_EXTEND_MODE_CLAMP,
-                    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-                )?;
-                let gradient = dc.CreateLinearGradientBrush(
-                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                        startPoint: Vector2::new(0.0, inset),
-                        endPoint: Vector2::new(0.0, size - inset),
-                    },
-                    None,
-                    &collection,
-                )?;
-                let rounded = |left: f32, top: f32, side: f32, ratio: f32| D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        left,
-                        top,
-                        right: left + side,
-                        bottom: top + side,
-                    },
-                    radiusX: side * ratio,
-                    radiusY: side * ratio,
-                };
-                dc.FillRoundedRectangle(&rounded(inset, inset, tile, 0.225), &gradient);
-                let app = tile * 0.19;
-                let gap = tile * 0.075;
-                let origin = (size - 3.0 * app - 2.0 * gap) / 2.0;
-                for (index, color) in APPS.into_iter().enumerate() {
-                    let brush = dc.CreateSolidColorBrush(&hex(color), None)?;
-                    let left = origin + (index % 3) as f32 * (app + gap);
-                    let top = origin + (index / 3) as f32 * (app + gap);
-                    dc.FillRoundedRectangle(&rounded(left, top, app, 0.26), &brush);
-                }
-            }
-            Ok(())
-        })
-    }
-
     /// The Windows logo alone, with no tile (`StartIcon::Logo`), as in its
     /// SVG: three panes in one radial grey around the centre and the top
     /// left one lit white along its diagonal. `logo_fraction`: the logo's

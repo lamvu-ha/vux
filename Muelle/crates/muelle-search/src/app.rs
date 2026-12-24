@@ -1781,6 +1781,8 @@ fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
             let visible = unsafe { IsWindowVisible(window).as_bool() };
             if visible && with_app(|app| app.launch.is_some() && !app.leaving)? {
                 Action::Hide
+            } else if search_link::toggle_companion_apps() {
+                return Some(LRESULT(1));
             } else {
                 Action::Launch
             }

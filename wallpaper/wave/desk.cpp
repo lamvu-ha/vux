@@ -19,7 +19,7 @@ double clockNow() { static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerforma
 void job(std::function<void()> f) { std::thread([f] { (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); try { f(); } catch (...) {} CoUninitialize(); }).detach(); }
 void later(std::function<void()> f) { { std::lock_guard g(jobs); back.push_back(std::move(f)); } SetEvent(bell); }
 void launch(Str what, Str with) { AllowSetForegroundWindow(ASFW_ANY); job([=] { ShellExecuteW(nullptr, nullptr, what.c_str(), with.empty() ? nullptr : with.c_str(), nullptr, SW_SHOWNORMAL); Sleep(3000); }); }
-static Str fold(const Str& s) {                  // no accents, small letters: "Đồng hồ" is found by "dong ho"
+Str fold(const Str& s) {                  // no accents, small letters: "Đồng hồ" is found by "dong ho"
     if (s.empty()) return s;
     Str d(s.size() * 4 + 16, 0), r; int n = NormalizeString(NormalizationD, s.c_str(), (int)s.size(), d.data(), (int)d.size()); d.resize(std::max(n, 0));
     for (wchar_t c : d) { if (c >= 0x300 && c < 0x370) continue; if (c == L'đ' || c == L'Đ') c = L'd'; r += (wchar_t)(ULONG_PTR)CharLowerW((LPWSTR)(ULONG_PTR)c); } return r;
@@ -48,12 +48,14 @@ std::vector<Str> askPictures(bool many) {
     for (DWORD i = 0; i < n && i < 200; i++) { Ptr<IShellItem> s; PWSTR p = nullptr; if (SUCCEEDED(a->GetItemAt(i, s.put())) && SUCCEEDED(s->GetDisplayName(SIGDN_FILESYSPATH, &p))) r.push_back(p); CoTaskMemFree(p); } return r;
 }
 static Pixels icon(IShellItem* s, UINT side) {
-    Pixels r; Ptr<IShellItemImageFactory> f; HBITMAP b = nullptr; if (FAILED(s->QueryInterface(IID_PPV_ARGS(f.put()))) || FAILED(f->GetImage({(LONG)side, (LONG)side}, SIIGBF_ICONONLY | SIIGBF_RESIZETOFIT, &b))) return r;
+    Pixels r; Ptr<IShellItemImageFactory> f; HBITMAP b = nullptr; if (FAILED(s->QueryInterface(IID_PPV_ARGS(f.put())))) return r;
+    for (int i = 0; FAILED(f->GetImage({(LONG)side, (LONG)side}, SIIGBF_ICONONLY | SIIGBF_RESIZETOFIT, &b)); i++) { if (i == 6) return r; Sleep(60 << i); }        // asked for many at once, the shell now and then fails one; always called off the main thread
     BITMAP m; GetObjectW(b, sizeof m, &m); r.w = m.bmWidth; r.h = m.bmHeight; r.p.resize((size_t)r.w * r.h * 4); BITMAPINFO i{}; i.bmiHeader = {sizeof(BITMAPINFOHEADER), (LONG)r.w, -(LONG)r.h, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
     HDC dc = GetDC(nullptr); GetDIBits(dc, b, 0, r.h, r.p.data(), &i, DIB_RGB_COLORS); ReleaseDC(nullptr, dc); DeleteObject(b); bool any = false, straight = false; auto& p = r.p;
     for (size_t k = 0; k < p.size(); k += 4) { any |= p[k + 3] != 0; straight |= std::max({p[k], p[k + 1], p[k + 2]}) > p[k + 3]; }
     for (size_t k = 0; k < p.size(); k += 4) { if (!any) p[k + 3] = 255; else if (straight) for (int c = 0; c < 3; c++) p[k + c] = (BYTE)(p[k + c] * p[k + 3] / 255); } return r;
 }
+Pixels fileIcon(const Str& path, UINT side) { Ptr<IShellItem> s; check_hresult(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(s.put()))); return icon(s.get(), side); }
 Pixels appIcon(const Str& id, UINT side) { Ptr<IShellItem> s; check_hresult(SHCreateItemInKnownFolder(FOLDERID_AppsFolder, 0, id.c_str(), IID_PPV_ARGS(s.put()))); return icon(s.get(), side); }
 static void blur(std::vector<BYTE>& p, int w, int h, int r, int times) {
     std::vector<BYTE> t(p.size()); for (int n = 0; n < times * 2; n++) {
@@ -66,7 +68,7 @@ static void blur(std::vector<BYTE>& p, int w, int h, int r, int times) {
 
 // ---- drawing ----
 void Ink::open() {
-    *this = {}; check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, d3.put(), nullptr, nullptr));
+    *this = {}; check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, nullptr, 0, D3D11_SDK_VERSION, d3.put(), nullptr, nullptr));
     auto dx = d3.as<IDXGIDevice1>(); dx->SetMaximumFrameLatency(1); check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), nullptr, f2.put_void())); check_hresult(f2->CreateDevice(dx.get(), dev.put())); check_hresult(dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, dc.put()));
     Ptr<IDXGIAdapter> ad; check_hresult(dx->GetAdapter(ad.put())); check_hresult(ad->GetParent(__uuidof(IDXGIFactory2), dxgi.put_void())); check_hresult(DCompositionCreateDevice(dx.get(), __uuidof(IDCompositionDevice), comp.put_void()));
     check_hresult(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)dw.put_void())); check_hresult(dc->CreateSolidColorBrush(white(), one.put())); check_hresult(f2->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, round.put()));
@@ -102,17 +104,22 @@ void Ink::cover(ID2D1Bitmap1* b, R r, float corner, float alpha) {
     q->SetTransform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(r.x + (r.w - s.width * k) / 2, r.y + (r.h - s.height * k) / 2)); dc->FillGeometry(shape(r, corner).get(), q.get());
 }
 
-Ink g; float u = 1.684f, SW = 1520;                 // screen width in units; its height is 950
+Ink g; RECT scr{0, 0, 2560, 1600}; float u = 1.684f, SW = 1520;                 // screen width in units; its height is 950
 D2D1::Matrix3x2F move(float x, float y) { return D2D1::Matrix3x2F::Translation(x, y); }
-void rim(R b, float r, float a) { auto s = g.shape({b.x + .6f, b.y + .6f, b.w - 1.2f, b.h - 1.2f}, r - .6f); g.dc->DrawGeometry(s.get(), g.fade(white(.58f * a), white(.20f * a), b.x, b.y, b.x + b.w * .6f, b.y + b.h).get(), 1.1f); }
+void rim(R b, float r, float a) { if (pale()) a *= 1.6f; auto s = g.shape({b.x + .6f, b.y + .6f, b.w - 1.2f, b.h - 1.2f}, r - .6f); g.dc->DrawGeometry(s.get(), g.fade(white(.58f * a), white(.20f * a), b.x, b.y, b.x + b.w * .6f, b.y + b.h).get(), 1.1f); }
 void shadow(R b, float r, float a) { for (int i = 0; i < 18; i++) { float d = i + .5f; g.dc->DrawRoundedRectangle({{b.x - d, b.y - d + 5, b.x + b.w + d, b.y + b.h + d + 5}, r + d, r + d}, g.ink({0, 0, 0, a * .34f * std::exp(-d * d / 110)}), 1.05f); } // between the glass and its shadow, which lies 5 lower, corners included
     Ptr<ID2D1Factory> f; g.dc->GetFactory(f.put()); Ptr<ID2D1PathGeometry> p; Ptr<ID2D1GeometrySink> k; check_hresult(f->CreatePathGeometry(p.put())); check_hresult(p->Open(k.put())); auto top = g.shape(b, r), low = g.shape({b.x, b.y + 5, b.w, b.h}, r); check_hresult(low->CombineWithGeometry(top.get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, .1f, k.get())); check_hresult(k->Close()); g.dc->FillGeometry(p.get(), g.ink({0, 0, 0, a * .32f})); }
+// The reflections of a mirror, slanting across the glass.
+static void mirror(ID2D1Geometry* s, R b, float a) {
+    float k = pale() ? a : a * .3f, d = std::min(b.w + b.h, 900.f); D2D1_GRADIENT_STOP t[]{{0, white(.10f * k)}, {.14f, white(.10f * k)}, {.27f, white(.40f * k)}, {.40f, white(.06f * k)}, {.47f, white(.22f * k)}, {.54f, white(0)}, {1, white(0)}};
+    Ptr<ID2D1GradientStopCollection> c; Ptr<ID2D1LinearGradientBrush> q; check_hresult(g.dc->CreateGradientStopCollection(t, 7, c.put())); check_hresult(g.dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({b.x, b.y}, {b.x + d * .62f, b.y + d * .55f}), c.get(), q.put())); g.dc->FillGeometry(s, q.get());
+}
 // The glass of the skin, that of the menu bar; sx, sy: where b's corner is on the screen, or below 0 for a sample.
 static void glass(R b, float r, float sx, float sy) {
     auto s = g.shape(b, r);
     if (g.frost && sx > -900) { Ptr<ID2D1BitmapBrush1> q; check_hresult(g.dc->CreateBitmapBrush(g.frost.get(), D2D1::BitmapBrushProperties1(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_LINEAR), q.put())); q->SetTransform(D2D1::Matrix3x2F::Scale(4 / u, 4 / u) * move(b.x - sx, b.y - sy)); g.dc->FillGeometry(s.get(), q.get()); }
-    else g.dc->FillGeometry(s.get(), g.fade(rgb(pale() ? 0x9c9698 : 0x3c3d44), rgb(pale() ? 0x8f898c : 0x2e2f35), b.x, b.y, b.x, b.y + b.h).get());
-    g.dc->FillGeometry(s.get(), g.fade({0, 0, 0, 0}, {0, 0, 0, pale() ? .06f : .24f}, b.x, b.y, b.x + b.w * .25f, b.y + b.h).get()); rim(b, r, 1);
+    else g.dc->FillGeometry(s.get(), g.fade(rgb(pale() ? 0xe4dcdf : 0x3c3d44), rgb(pale() ? 0xcdc6ca : 0x2e2f35), b.x, b.y, b.x, b.y + b.h).get());
+    g.dc->FillGeometry(s.get(), g.fade({0, 0, 0, 0}, {0, 0, 0, pale() ? .05f : .24f}, b.x, b.y, b.x + b.w * .25f, b.y + b.h).get()); mirror(s.get(), b, 1); rim(b, r, 1);
 }
 
 // ---- the widgets ----
@@ -142,6 +149,7 @@ static bool place(Widget& w, float x, float y, bool fresh) {
     bool ok = best < 1e9f; w.c = ok ? bc : c0; w.k = ok ? bk : k0; settle(w); return ok || (fresh && place(w, x, y, false));
 }
 static void add(const Kind* k, const Str& data) {
+    On on(screens()[0]);
     auto w = std::make_unique<Widget>(); w->kind = k; w->data = data; w->c = -2; settle(*w); if (!place(*w, w->x, 900, true)) { MessageBeep(MB_ICONWARNING); return; }
     w->born = clockNow() + .18; Widget* p = w.get(); list.push_back(std::move(w)); if (k->start) k->start(*p); editing = true; keep();
 }
@@ -158,11 +166,11 @@ static void draw(Widget& w) {
 
 // ---- the stage: one window over the screen for the menu and the gallery, only while they are open ----
 struct Item { Str name; wchar_t sign; bool red; std::function<void()> act; };
-struct Card { R r; int what, i; };               // what: 0 widget, 1 app, 2 wallpaper, 3 another picture
+struct Choice { R r; int what, i; };               // what: 0 widget, 1 app, 2 wallpaper, 3 another picture
 struct App { Str id, name, key; Pic pic; }; struct Wall { Str path, name; Pic pic; };
 static struct Stage {
-    HWND wnd = nullptr; std::unique_ptr<Surface> on; Pic back; int mode = 0, hover = -1, tab = 0, session = 0; double since = 0, closing = 0; bool dirty = false; R menu{}; std::vector<Item> items;     // mode 1 menu, 2 gallery
-    Str find; float scroll = 0, aim = 0, tall = 0; std::vector<Card> cards; std::vector<App> apps; std::vector<Wall> walls; bool appsAsked = false; std::map<int, Pic> samples; std::function<void()> after; bool deep = false;
+    HWND wnd = nullptr; RECT scr{}; std::unique_ptr<Surface> on; Pic back; int mode = 0, hover = -1, tab = 0, session = 0; double since = 0, closing = 0; bool dirty = false; R menu{}; std::vector<Item> items;     // mode 1 menu, 2 gallery
+    Str find; float scroll = 0, aim = 0, tall = 0; std::vector<Choice> cards; std::vector<App> apps; std::vector<Wall> walls; bool appsAsked = false; std::map<int, Pic> samples; std::function<void()> after; bool deep = false;
 } st;
 static void resample() { if (st.wnd) { st.samples.clear(); st.dirty = true; } }
 static const float SHEET_W = 816, SHEET_Y = 92, VIEW = 132; static float sheetX() { return (SW - SHEET_W) / 2; }
@@ -199,15 +207,15 @@ static void listWalls() {
 }
 static void setWall(Str p) { job([p] { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)p.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE); }); }
 Pic freeze() {                             // what is on the screen now, blurred, for the glass of the menu
-    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN); Pixels p{(UINT)w / 4, (UINT)h / 4}; p.p.resize((size_t)p.w * p.h * 4); BITMAPINFO i{}; i.bmiHeader = {sizeof(BITMAPINFOHEADER), (LONG)p.w, -(LONG)p.h, 1, 32, BI_RGB, 0, 0, 0, 0, 0}; void* bits = nullptr;
-    HDC s = GetDC(nullptr), m = CreateCompatibleDC(s); HBITMAP b = CreateDIBSection(s, &i, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ was = SelectObject(m, b); SetStretchBltMode(m, HALFTONE); StretchBlt(m, 0, 0, p.w, p.h, s, 0, 0, w, h, SRCCOPY); GdiFlush(); memcpy(p.p.data(), bits, p.p.size()); SelectObject(m, was); DeleteObject(b); DeleteDC(m); ReleaseDC(nullptr, s);
+    int w = scr.right - scr.left, h = scr.bottom - scr.top; Pixels p{(UINT)w / 4, (UINT)h / 4}; p.p.resize((size_t)p.w * p.h * 4); BITMAPINFO i{}; i.bmiHeader = {sizeof(BITMAPINFOHEADER), (LONG)p.w, -(LONG)p.h, 1, 32, BI_RGB, 0, 0, 0, 0, 0}; void* bits = nullptr;
+    HDC s = GetDC(nullptr), m = CreateCompatibleDC(s); HBITMAP b = CreateDIBSection(s, &i, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ was = SelectObject(m, b); SetStretchBltMode(m, HALFTONE); StretchBlt(m, 0, 0, p.w, p.h, s, scr.left, scr.top, w, h, SRCCOPY); GdiFlush(); memcpy(p.p.data(), bits, p.p.size()); SelectObject(m, was); DeleteObject(b); DeleteDC(m); ReleaseDC(nullptr, s);
     blur(p.p, p.w, p.h, 5, 3); return g.pic(p);
 }
 static LRESULT CALLBACK stageProc(HWND h, UINT m, WPARAM w, LPARAM l);
 static bool stage(int mode) {
     if (!st.wnd) {
-        st.back = freeze(); int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN) - 1;           // a line short of full screen, which would hide the dock
-        st.wnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"MacUIStage", L"", WS_POPUP, 0, 0, w, h, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr); if (!st.wnd) return false;
+        st.scr = scr; st.back = freeze(); int w = scr.right - scr.left, h = scr.bottom - scr.top - 1;           // a line short of full screen, which would hide the dock
+        st.wnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"MacUIStage", L"", WS_POPUP, scr.left, scr.top, w, h, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr); if (!st.wnd) return false;
         st.on = std::make_unique<Surface>(st.wnd, w, h);
     }
     st.mode = mode; st.since = clockNow(); st.closing = 0; st.after = nullptr; st.hover = -1; st.dirty = true; ShowWindow(st.wnd, SW_SHOW); SetForegroundWindow(st.wnd); SetFocus(st.wnd); return true;
@@ -217,14 +225,15 @@ static void gallery(int tab) { if (!stage(2)) return; st.tab = tab; st.find.clea
 static void remove(Widget* w) { if (!alive(w)) return; w->leaving = true; w->left = clockNow(); keep(); }
 static void openMenu(int px, int py, Widget* w) {
     if (st.wnd) return;
+    On on(screenAt({px, py})); px -= scr.left; py -= scr.top; auto show = [at = scr](int tab) { return [=] { On on(at); gallery(tab); }; };
     if (w && w->kind->choose) st.items.push_back({w->kind->choose, w->kind->start && w->data.find(L'\\') != Str::npos && w->kind->id[0] != L'p' ? L'\xE70F' : w->kind->id[0] == L'p' ? L'\xE8B9' : L'\xE72C', false, [w] { if (alive(w)) w->kind->chosen(*w); }});
-    st.items.push_back({L"Thêm tiện ích", L'\xE710', false, [] { gallery(0); }}); if (editing) st.items.push_back({L"Xong", L'\xE73E', false, [] { editing = false; changed(nullptr); }}); else if (!list.empty()) st.items.push_back({L"Sắp xếp tiện ích", L'\xE7C2', false, [] { editing = true; changed(nullptr); }});
-    st.items.push_back({L"Đổi hình nền", L'\xE771', false, [] { gallery(2); }}); st.items.push_back({L"Cài đặt Windows", L'\xE713', false, [] { launch(L"ms-settings:personalization"); }}); if (w) st.items.push_back({L"Xóa tiện ích", L'\xE74D', true, [w] { remove(w); }});
+    st.items.push_back({L"Thêm tiện ích", L'\xE710', false, show(0)}); if (editing) st.items.push_back({L"Xong", L'\xE73E', false, [] { editing = false; changed(nullptr); }}); else if (!list.empty()) st.items.push_back({L"Sắp xếp tiện ích", L'\xE7C2', false, [] { editing = true; changed(nullptr); }});
+    st.items.push_back({L"Đổi hình nền", L'\xE771', false, show(2)}); st.items.push_back({L"Cài đặt Windows", L'\xE713', false, [] { launch(L"ms-settings:personalization"); }}); if (w) st.items.push_back({L"Xóa tiện ích", L'\xE74D', true, [w] { remove(w); }});
     auto items = st.items; float x = px / u, y = py / u, h = 16 + 46.f * items.size(), ww = 242; st.menu = {x + ww > SW - 10 ? std::max(10.f, x - ww) : x, y + h > 940 ? std::max(40.f, y - h) : y, ww, h}; if (!stage(1)) st.items.clear();
 }
 void glassOver(R b, float r, Col tint, float a, ID2D1Bitmap1* back) {
     auto s = g.shape(b, r); Ptr<ID2D1BitmapBrush1> q; if (back) { check_hresult(g.dc->CreateBitmapBrush(back, D2D1::BitmapBrushProperties1(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_LINEAR), D2D1::BrushProperties(a), q.put())); q->SetTransform(D2D1::Matrix3x2F::Scale(4 / u, 4 / u)); g.dc->FillGeometry(s.get(), q.get()); }
-    tint.a *= a; g.dc->FillGeometry(s.get(), g.ink(tint)); g.dc->FillGeometry(s.get(), g.fade(white(.10f * a), white(0), b.x, b.y, b.x + b.w * .3f, b.y + b.h * .7f).get()); rim(b, r, 1.1f * a);
+    tint.a *= a; g.dc->FillGeometry(s.get(), g.ink(tint)); mirror(s.get(), b, a); rim(b, r, 1.1f * a);
 }
 float ease(double t) { t = std::clamp(t, 0., 1.); return (float)(1 - std::pow(1 - t, 3.6)); }
 static void sample(int i) {                       // a widget drawn once into a picture of its own
@@ -232,13 +241,14 @@ static void sample(int i) {                       // a widget drawn once into a 
     D2D1_MATRIX_3X2_F t; g.dc->GetTransform(&t); g.dc->SetTarget(b.get()); g.dc->SetTransform(D2D1::Matrix3x2F::Scale(u, u)); g.dc->Clear(D2D1::ColorF(0, 0, 0, 0)); Widget w; w.kind = &k; w.sample = true; R r{0, 0, k.w, k.h}; glass(r, 26, -1000, 0); k.draw(g, w, r); g.dc->SetTarget(was.get()); g.dc->SetTransform(t); st.samples[i] = b;
 }
 static bool drawStage() {
+    On on(st.scr);
     double now = clockNow(); bool busy = false; float in = ease((now - st.since) / (st.mode == 1 ? .22 : .42)), out = st.closing ? (float)std::clamp((now - st.closing) / (st.mode == 1 ? .12 : .20), 0., 1.) : 0; if (now - st.since < .45 || st.closing) busy = true;
     if (st.closing && out >= 1) { unstage(); return false; }
     if (st.mode == 2) for (auto& c : st.cards) if (c.what == 0 && !st.samples[c.i]) { g.dc->BeginDraw(); sample(c.i); check_hresult(g.dc->EndDraw()); }
     st.on->begin(); { At a(D2D1::Matrix3x2F::Scale(u, u));
         if (st.mode == 1) {
-            float k = (.7f + .3f * in) * (1 - .06f * out), a = in * (1 - out); R b = st.menu; At z(D2D1::Matrix3x2F::Scale(k, k, {b.x + 20, b.y + 10})); shadow(b, 26, 1.1f * a); glassOver(b, 26, rgb(0x2a1f30, .46f), a, st.back.get());
-            for (size_t i = 0; i < st.items.size(); i++) { auto& t = st.items[i]; float y = b.y + 8 + i * 46.f; Col c = t.red ? rgb(0xff6b63, a) : white(a); if ((int)i == st.hover) g.rect({b.x + 8, y + 1, b.w - 16, 44}, 18, white(.15f * a)); g.icon(t.sign, b.x + 35, y + 23, 19, c); g.text(t.name, {b.x + 62, y, b.w - 74, 46}, 16.5f, 400, c); }
+            float k = (.7f + .3f * in) * (1 - .06f * out), a = in * (1 - out); R b = st.menu; At z(D2D1::Matrix3x2F::Scale(k, k, {b.x + 20, b.y + 10})); shadow(b, 26, 1.1f * a); glassOver(b, 26, pale() ? rgb(0xffffff, .72f) : rgb(0x2a1f30, .46f), a, st.back.get());
+            for (size_t i = 0; i < st.items.size(); i++) { auto& t = st.items[i]; float y = b.y + 8 + i * 46.f; Col c = t.red ? rgb(pale() ? 0xc4121f : 0xff6b63, a) : pen(a); if ((int)i == st.hover) g.rect({b.x + 8, y + 1, b.w - 16, 44}, 18, pale() ? pen(.10f * a) : white(.15f * a)); g.icon(t.sign, b.x + 35, y + 23, 19, c); g.text(t.name, {b.x + 62, y, b.w - 74, 46}, 16.5f, 400, c); }
         } else {
             st.scroll += (st.aim - st.scroll) * .28f; if (std::abs(st.aim - st.scroll) > .3f) busy = true; else st.scroll = st.aim;
             float x = sheetX(), dy = (950 - SHEET_Y) * (1 - in + out * out); g.dc->FillRectangle({0, 0, SW, 951}, g.ink({0, 0, 0, .34f * in * (1 - out)})); At slide(move(0, dy)); R b{x, SHEET_Y, SHEET_W, 920}; shadow(b, 38, 1);
@@ -261,7 +271,7 @@ static bool drawStage() {
 }
 static int under(float x, float y) { if (st.mode == 1) { if (!st.menu.has(x, y)) return -1; int i = (int)std::floor((y - st.menu.y - 8) / 46); return i >= 0 && i < (int)st.items.size() ? i : -1; } float top = SHEET_Y + VIEW; if (y < top) return -1; for (size_t i = 0; i < st.cards.size(); i++) { R r = st.cards[i].r; r.y += top + 8 - st.scroll; r.h += 22; if (r.has(x, y)) return (int)i; } return -1; }
 static LRESULT CALLBACK stageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    float x = GET_X_LPARAM(l) / u, y = GET_Y_LPARAM(l) / u; if (h != st.wnd) return DefWindowProcW(h, m, w, l);
+    On on(st.scr); float x = GET_X_LPARAM(l) / u, y = GET_Y_LPARAM(l) / u; if (h != st.wnd) return DefWindowProcW(h, m, w, l);
     switch (m) {
     case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, (LPCWSTR)(st.hover >= 0 ? IDC_HAND : IDC_ARROW))); return TRUE;
     case WM_MOUSEMOVE: { int i = under(x, y); if (i != st.hover) { st.hover = i; st.dirty = true; } return 0; }
@@ -291,7 +301,7 @@ static LRESULT CALLBACK widgetProc(HWND h, UINT m, WPARAM wp, LPARAM l) {
     switch (m) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_SETCURSOR: { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); bool on = p.x / u >= SIDE - 8 && p.y / u >= SIDE - 8 && p.x / u < SIDE + w->kind->w && p.y / u < SIDE + w->kind->h; SetCursor(LoadCursorW(nullptr, (LPCWSTR)(on && editing ? IDC_SIZEALL : on && w->kind->click ? IDC_HAND : IDC_ARROW))); return TRUE; }
-    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: if (cross) { remove(w); return 0; } if (!in) return 0; held = w; moved = false; pressed = clockNow(); GetCursorPos(&grip); SetCapture(h); return 0;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: if (cross) { remove(w); return 0; } if (!in) return 0; held = w; moved = false; pressed = clockNow(); GetCursorPos(&grip); if (!(wp & FROM_TWIN)) SetCapture(h); return 0;
     case WM_MOUSEMOVE: if (held == w) { POINT p; GetCursorPos(&p); if (std::hypot(p.x - grip.x, p.y - grip.y) > 5 * u) moved = true; if (editing && moved) { w->dx = (p.x - grip.x) / u; w->dy = (p.y - grip.y) / u; SetWindowPos(h, nullptr, (int)std::lround((w->x + w->dx - SIDE) * u), (int)std::lround((w->y + w->dy - SIDE) * u), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); w->dirty = true; } } return 0;
     case WM_LBUTTONUP: if (held == w) { held = nullptr; ReleaseCapture(); if (editing && moved) { float a = w->x + w->dx, b = w->y + w->dy; place(*w, a, b, false); w->dx = a - w->x; w->dy = b - w->y; w->dirty = true; keep(); } else if (!moved && in && w->kind->click && !(editing && w->kind->id[0] != L'p')) w->kind->click(*w, x, y); } return 0;
     case WM_CAPTURECHANGED: if (held == w && (HWND)l != h) { held = nullptr; } return 0;
@@ -305,26 +315,26 @@ static void barDraw() { barOn->begin(); { At a(D2D1::Matrix3x2F::Scale(u, u)); A
 static LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE; if (m == WM_SETCURSOR) { SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_HAND)); return TRUE; } if (m == WM_LBUTTONUP) { editing = false; changed(nullptr); return 0; } return DefWindowProcW(h, m, w, l); }
 void askMenu(int x, int y) { later([=] { openMenu(x, y, nullptr); }); }                        // from another thread of ours
 
-static LRESULT CALLBACK deskProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_APP + 1) { POINT p; GetCursorPos(&p); if (w == 1) openMenu(p.x, p.y, nullptr); if (w == 2) gallery((int)std::clamp<LPARAM>(l, 0, 2)); return 0; } if (m == WM_APP + 3) { if (!st.wnd) card((int)w, GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0; } return DefWindowProcW(h, m, w, l); }
+static LRESULT CALLBACK deskProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_APP + 1) { POINT p; GetCursorPos(&p); if (w == 1) openMenu(p.x, p.y, nullptr); if (On on(mouseScreen()); w == 2) gallery((int)std::clamp<LPARAM>(l, 0, 2)); return 0; } if (m == WM_APP + 4) { if (!st.wnd && g.d3) later([w] { missionToggle(w == 1); }); return 0; } if (m == WM_APP + 5) { missionLeave(); return 0; } if (m == PANEL) { if (!st.wnd && g.d3) later([w] { panelToggle(w == 1); }); return 0; } if (m == ROW) { if (g.d3) later([w, l] { rowKey((int)w, (HWND)l); }); return 0; } if (m == WM_APP + 3) { if (!st.wnd && !missionOpen()) card((int)w, GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0; } return DefWindowProcW(h, m, w, l); }
 static void readFrost(Str path) {
     job([path] {
         int w = GetSystemMetrics(SM_CXSCREEN) / 4, h = GetSystemMetrics(SM_CYSCREEN) / 4; Str p = path; if (p.empty() || GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) { wchar_t a[MAX_PATH]; ExpandEnvironmentStringsW(L"%APPDATA%\\Microsoft\\Windows\\Themes\\TranscodedWallpaper", a, MAX_PATH); p = a; }
-        auto px = std::make_shared<Pixels>(picture(p, w, h)); blur(px->p, w, h, 4, 3); bool light = pale(); const float grey[]{light ? 175.f : 54.f, light ? 172.f : 47.f, light ? 178.f : 46.f}, much = light ? .80f : .62f, shine = light ? 1.02f : 1.12f;
-        for (size_t i = 0; i < px->p.size(); i += 4) { BYTE* q = &px->p[i]; float l = q[2] * .299f + q[1] * .587f + q[0] * .114f; for (int c = 0; c < 3; c++) q[c] = (BYTE)std::min(255.f, ((l + (q[c] - l) * .5f) * (1 - much) + grey[c] * much) * shine); }
+        auto px = std::make_shared<Pixels>(picture(p, w, h)); blur(px->p, w, h, 4, 3); bool light = pale(); const float veil = light ? .79f : .09f, colour = 1.45f, gain = light ? 1.9f : 1.25f;
+        for (size_t i = 0; i < px->p.size(); i += 4) { BYTE* q = &px->p[i]; float l = q[2] * .299f + q[1] * .587f + q[0] * .114f; for (int c = 0; c < 3; c++) { float w = std::clamp((l + (q[c] - l) * colour) * gain, 0.f, 255.f); q[c] = (BYTE)(255 - (255 - w) * (1 - veil)); } }
         later([px] { g.frost = g.pic(*px); changed(nullptr); });
     });
 }
 void desk() {
     winrt::init_apartment(winrt::apartment_type::multi_threaded); HINSTANCE me = GetModuleHandleW(nullptr); const std::pair<const wchar_t*, WNDPROC> all[]{{L"MacUIWidget", widgetProc}, {L"MacUIStage", stageProc}, {L"MacUIBar", barProc}, {L"MacUIDesk", deskProc}}; for (auto& c : all) { WNDCLASSW k{}; k.lpfnWndProc = c.second; k.hInstance = me; k.lpszClassName = c.first; RegisterClassW(&k); }
-    CreateWindowExW(0, L"MacUIDesk", L"", WS_POPUP, 0, 0, 0, 0, HWND_MESSAGE, nullptr, me, nullptr); load(); bool ready = false, rest = true, shown = false; ULONGLONG checked = 0; Str wall = L"?"; int height = 0; bool wasEditing = false; double down = 0; POINT at{};
+    CreateWindowExW(0, L"MacUIDesk", L"", WS_POPUP, 0, 0, 0, 0, HWND_MESSAGE, nullptr, me, nullptr); missionKeys(); load(); bool ready = false, rest = true, shown = false; ULONGLONG checked = 0; Str wall = L"?"; int height = 0; bool wasEditing = false; double down = 0; POINT at{};
     for (;;) {
         MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
         bool busy = false; try {
             if (!ready) { g.open(); ready = true; wall = L"?"; for (auto& w : list) { w->pics.clear(); w->seen.clear(); w->loading = false; } }
             std::vector<std::function<void()>> v; { std::lock_guard l(jobs); v.swap(back); } for (auto& f : v) f();
-            double t = clockNow(); int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN); if (GetTickCount64() - checked > 150) {
+            double t = clockNow(); int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN); scr = {0, 0, sw, sh}; SW = sw / u; if (GetTickCount64() - checked > 150) {
                 checked = GetTickCount64(); panel = panelWindow(); if (sh != height) { height = sh; u = sh / 950.f; SW = sw / u; wall = L"?"; if (st.wnd) unstage(); for (auto& w : list) closeWidget(*w); }
-                RECT r{}; if (panel && GetWindowRect(panel, &r) && (r.left != origin.x || r.top != origin.y)) origin = {r.left, r.top}; shown = panel && IsWindowVisible(panel); bool was = rest; rest = !shown || locked() || (!st.wnd && covered(sw, sh)); if (was && !rest) changed(nullptr);
+                RECT r{}; if (panel && GetWindowRect(panel, &r) && (r.left != origin.x || r.top != origin.y)) origin = {r.left, r.top}; shown = panel && IsWindowVisible(panel); bool was = rest; rest = !shown || locked() || (!st.wnd && covered()); if (was && !rest) changed(nullptr);
                 Str now = wallpaper(); now += pale() ? L"\1" : L"\2"; if (now != wall) { wall = now; now.pop_back(); readFrost(now); changed(nullptr); }
                 for (auto& w : list) if (w->wnd && (!IsWindow(w->wnd) || GetWindow(w->wnd, GW_OWNER) != panel)) closeWidget(*w);
                 for (auto& w : list) if (panel && !w->wnd) { settle(*w); int W = (int)std::lround((w->kind->w + 2 * SIDE) * u), H = (int)std::lround((w->kind->h + SIDE + FOOT) * u); w->wnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"MacUIWidget", L"", WS_POPUP, (int)std::lround((w->x - SIDE) * u), (int)std::lround((w->y - SIDE) * u), W, H, panel, nullptr, me, nullptr); if (w->wnd) { w->on = std::make_shared<Surface>(w->wnd, W, H); w->dirty = true; if (w->born > t - 1) w->on->visual->SetTransform(D2D1::Matrix3x2F::Scale(0, 0)); draw(*w); g.comp->Commit(); ShowWindow(w->wnd, SW_SHOWNOACTIVATE); } }
@@ -335,7 +345,7 @@ void desk() {
             }
             // a long press on a widget opens the menu too
             if (!rest && !st.wnd && !editing && GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) {
-                POINT p; GetCursorPos(&p); if (!down) { down = t; at = p; HWND h = WindowFromPoint(p); wchar_t c[40]{}, n[400]{}; if (h) GetClassNameW(h, c, 40), GetWindowTextW(h, n, 400); if (wcscmp(c, L"MacUIWidget") && !(!wcscmp(c, L"RainmeterMeterWindow") && wcsstr(n, L"\\MacWidgets\\"))) down = 1e18; }
+                POINT p; GetCursorPos(&p); if (!down) { down = t; at = p; HWND h = WindowFromPoint(p); wchar_t c[40]{}, n[400]{}; if (h) GetClassNameW(h, c, 40), GetWindowTextW(h, n, 400); if (wcscmp(c, L"MacUIWidget") && wcscmp(c, L"MacUITwin") && !(!wcscmp(c, L"RainmeterMeterWindow") && wcsstr(n, L"\\MacWidgets\\"))) down = 1e18; }
                 if (std::hypot(p.x - at.x, p.y - at.y) > 6 * u) down = 1e18; else if (t - down > .55) { down = 1e18; Widget* w = held; held = nullptr; ReleaseCapture(); openMenu(p.x, p.y, w); }
             } else down = 0;
             if (editing != wasEditing) { wasEditing = editing; changed(nullptr); }
@@ -348,9 +358,9 @@ void desk() {
                 }
                 g.comp->Commit(); for (size_t i = 0; i < list.size();) if (list[i]->leaving && t - list[i]->left > .2) { closeWidget(*list[i]); list.erase(list.begin() + i); } else i++;
             }
-            busy |= cardFrame(t);
+            busy |= cardFrame(t); busy |= missionFrame(t); busy |= rowFrame(); busy |= panelFrame();
             if (st.wnd && (st.dirty || st.closing || t - st.since < .5)) busy |= drawStage(); if (st.wnd && busy) st.dirty = true;
-        } catch (...) { ready = false; cardLost(); if (st.wnd) unstage(); held = nullptr; for (auto& w : list) closeWidget(*w); barOn.reset(); if (bar) DestroyWindow(bar); bar = nullptr; Sleep(500); continue; }
-        if (busy) DwmFlush(); else { ULONGLONG n = GetTickCount64() + (cardOpen() ? 50 : rest ? 250 : 90); if (!rest) for (auto& w : list) n = std::min(n, w->next); ULONGLONG c = GetTickCount64(); MsgWaitForMultipleObjects(1, &bell, FALSE, n > c ? (DWORD)(n - c) : 1, QS_ALLINPUT); }
+        } catch (...) { ready = false; cardLost(); missionLost(); rowLost(); panelLost(); if (st.wnd) unstage(); held = nullptr; for (auto& w : list) closeWidget(*w); barOn.reset(); if (bar) DestroyWindow(bar); bar = nullptr; Sleep(500); continue; }
+        if (busy) DwmFlush(); else { ULONGLONG n = GetTickCount64() + (cardOpen() || missionOpen() || rowOpen() || panelOpen() ? 50 : rest ? 250 : 90); if (!rest) for (auto& w : list) n = std::min(n, w->next); ULONGLONG c = GetTickCount64(); MsgWaitForMultipleObjects(1, &bell, FALSE, n > c ? (DWORD)(n - c) : 1, QS_ALLINPUT); }
     }
 }

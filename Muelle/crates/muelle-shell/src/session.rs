@@ -6,7 +6,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use windows::{
     Win32::{
-        Foundation::{ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE},
+        Foundation::{ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LPARAM, WPARAM},
         Security::{
             AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
             SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
@@ -21,8 +21,12 @@ use windows::{
             },
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, SC_MONITORPOWER, WINDOW_EX_STYLE,
+            WM_SYSCOMMAND, WS_POPUP,
+        },
     },
-    core::{Error, Result},
+    core::{Error, Result, w},
 };
 
 /// Shows the lock screen.
@@ -39,7 +43,34 @@ pub fn sleep() -> Result<()> {
     if unsafe { SetSuspendState(false, false, false) } {
         Ok(())
     } else {
-        Err(Error::from_thread())
+        screen_off()
+    }
+}
+
+/// How a PC with modern standby is put to sleep: it refuses the call above
+/// and sleeps when its screen goes off.
+fn screen_off() -> Result<()> {
+    // The hand is off the mouse by then, which would wake it.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    // SAFETY: A window of this thread's own, destroyed before returning.
+    unsafe {
+        let window = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("STATIC"),
+            None,
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let off = LPARAM(2);
+        DefWindowProcW(window, WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), off);
+        DestroyWindow(window)
     }
 }
 

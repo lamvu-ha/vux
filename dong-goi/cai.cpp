@@ -8,6 +8,7 @@
 #include <tlhelp32.h>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <vector>
@@ -55,11 +56,20 @@ static std::vector<uint8_t> payload() {
     if (h != sum) throw Stop{L"File tải về bị hỏng. Hãy tải lại."};
     return out;
 }
+// A file another program still holds, as the dock's hook can be, may not be written or deleted, but it may be moved.
+static bool aside(const fs::path& f) {
+    static int turn = 0; Str name = L"MacUI-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(turn++) + L".cu"; std::error_code e; fs::path tmp = fs::temp_directory_path(e);
+    return (!e && MoveFileExW(f.c_str(), (tmp / name).c_str(), 0)) || MoveFileExW(f.c_str(), (f.parent_path() / name).c_str(), 0);
+}
+static void sweep(const fs::path& dir) {              // what was moved aside earlier, once nobody holds it
+    std::error_code e; std::vector<fs::path> v; for (fs::directory_iterator i(dir, e), end; !e && i != end; i.increment(e)) { Str n = i->path().filename().wstring(); if (n.rfind(L"MacUI-", 0) == 0 && i->path().extension() == L".cu") v.push_back(i->path()); } for (auto& p : v) fs::remove(p, e);
+}
 static void write(const fs::path& to, const uint8_t* p, size_t n) {
     fs::create_directories(to.parent_path());
     for (int i = 0;; i++) {
         HANDLE f = CreateFileW(to.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); DWORD w = 0;
         if (f != INVALID_HANDLE_VALUE) { bool ok = WriteFile(f, p, (DWORD)n, &w, nullptr) && w == n; CloseHandle(f); if (ok) return; }
+        if (i == 8 && fs::exists(to)) aside(to);
         if (i == 25) throw Stop{L"Không ghi được file:\n" + to.wstring()};
         Sleep(200);
     }
@@ -76,6 +86,15 @@ static void theme(DWORD apps, DWORD system) {
     DWORD_PTR r; SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 1000, &r);
 }
 
+// Settings kept from an earlier version had the dock on the main screen only.
+static void everyScreen(const fs::path& config) {
+    std::string t; { std::ifstream f(config, std::ios::binary); t.assign(std::istreambuf_iterator<char>(f), {}); } size_t open = t.find('{'); if (open == std::string::npos) return;
+    for (std::string name : {"\"dockAllDisplays\"", "\"menuBarAllDisplays\""}) {
+        size_t i = t.find(name); if (i == std::string::npos) { size_t first = t.find_first_not_of(" \t\r\n", open + 1); t.insert(open + 1, name + ": true" + (first != std::string::npos && t[first] != '}' ? "," : "")); continue; }
+        i = t.find_first_not_of(" \t\r\n:", i + name.size()); if (i != std::string::npos && !t.compare(i, 5, "false")) t.replace(i, 5, "true");
+    }
+    std::ofstream(config, std::ios::binary | std::ios::trunc) << t;
+}
 static void install(const std::vector<uint8_t>& a, bool test) {
     typedef LONG(WINAPI * Version)(OSVERSIONINFOW*); OSVERSIONINFOW v{sizeof v}; ((Version)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"))(&v);
     if (v.dwBuildNumber < 22000) throw Stop{L"Bộ giao diện này cần Windows 11. Máy này đang dùng Windows cũ hơn nên tôi chưa cài gì cả."};
@@ -83,7 +102,7 @@ static void install(const std::vector<uint8_t>& a, bool test) {
     if (!test && fs::exists(old)) throw Stop{L"Máy này đã có sẵn bộ giao diện rồi, không cần cài nữa. Hãy chép file này sang máy khác để dùng."};
     if (fs::space(root.root_path()).available < 400ull << 20) throw Stop{L"Ổ đĩa sắp đầy: cần trống khoảng 400 MB."};
     bool again = number(KEY, L"Installed", 0), hadDock = again ? number(KEY, L"HadDock", 0) : fs::exists(dock / L"muelle.exe"); fs::path config = roaming / L"Muelle\\config.json", ini = root / L"Rainmeter\\Rainmeter.ini"; bool keepIni = fs::exists(ini);
-    stopAll();
+    stopAll(); { std::error_code e; sweep(fs::temp_directory_path(e)); sweep(dock); }
     if (!again) {                                  // what to put back when it is taken off
         put(KEY, L"HadDock", (DWORD)hadDock); put(KEY, L"Wallpaper", text(DESK, L"WallPaper")); put(KEY, L"WallpaperStyle", text(DESK, L"WallpaperStyle")); put(KEY, L"TileWallpaper", text(DESK, L"TileWallpaper"));
         put(KEY, L"Apps", number(THEME, L"AppsUseLightTheme", 1)); put(KEY, L"System", number(THEME, L"SystemUsesLightTheme", 1));
@@ -94,6 +113,8 @@ static void install(const std::vector<uint8_t>& a, bool test) {
         if (n == L"C/config.json") return again && fs::exists(config) ? fs::path() : config;        // the user's own settings stay
         fs::path to = n[0] == L'D' ? dock / n.substr(2) : root / n.substr(2); to.make_preferred(); return to == ini && keepIni ? fs::path() : to;
     });
+    if (again && !number(KEY, L"MoiManHinh", 0)) everyScreen(config);        // once: whoever turns it off later keeps it off
+    put(KEY, L"MoiManHinh", (DWORD)1);
     if (fs::path w = root / L"Hinh nen\\hinh-nen-github-3d.png"; !again && fs::exists(w)) wall(w, L"10", L"0");
     if (!again) theme(1, 1);
     Str rain = root / L"Rainmeter\\Rainmeter.exe", off = root / L"Go-MacUI.exe", m = dock / L"muelle.exe";
@@ -110,7 +131,7 @@ static void takeOff(bool test) {
     if (Str now = text(DESK, L"WallPaper"), mine = root.wstring(); !_wcsnicmp(now.c_str(), mine.c_str(), mine.size())) wall(text(KEY, L"Wallpaper"), text(KEY, L"WallpaperStyle"), text(KEY, L"TileWallpaper"));
     theme(number(KEY, L"Apps", 1), number(KEY, L"System", 1)); bool hadDock = number(KEY, L"HadDock", 0); std::error_code e;
     for (int i = 0; i < 20; i++) { fs::remove_all(root, e); if (!fs::exists(root)) break; Sleep(250); }
-    if (!hadDock) { for (auto n : {L"muelle.exe", L"muelle-settings.exe", L"muelle_hook.dll"}) fs::remove(dock / n, e); fs::remove(dock, e); fs::remove(roaming / L"Muelle\\config.json", e); }
+    if (!hadDock) { for (auto n : {L"muelle.exe", L"muelle-settings.exe", L"muelle_hook.dll"}) { fs::path f = dock / n; for (int i = 0; i < 8 && !fs::remove(f, e) && fs::exists(f); i++) Sleep(200); if (fs::exists(f)) aside(f); } sweep(dock); fs::remove(dock, e); fs::remove(roaming / L"Muelle\\config.json", e); }
     else if (fs::path b = roaming / L"Muelle\\config-truoc-macui.json"; fs::exists(b)) fs::copy_file(b, roaming / L"Muelle\\config.json", fs::copy_options::overwrite_existing, e);
     RegDeleteTreeW(HKEY_CURRENT_USER, GONE); RegDeleteTreeW(HKEY_CURRENT_USER, KEY);
 }

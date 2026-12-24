@@ -121,6 +121,14 @@ pub fn connected() -> Vec<Display> {
     {
         displays.clear();
     }
+    for (index, monitor) in super::pretended().into_iter().enumerate() {
+        displays.push(Display {
+            id: format!("MACUI_MAN{index}"),
+            name: format!("MACUI_MAN{index}"),
+            monitor,
+            primary: false,
+        });
+    }
     displays
 }
 

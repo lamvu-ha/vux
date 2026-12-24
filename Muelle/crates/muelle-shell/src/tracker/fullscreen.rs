@@ -155,14 +155,18 @@ pub(super) fn is_lock_app(image: &str) -> bool {
 }
 
 /// Muelle's full-screen launcher, which runs in a process of its own and keeps
-/// the dock and the bar on screen.
+/// the dock and the bar on screen. So do the companion's Mission Control and
+/// its Applications panel.
 pub fn is_launcher(hwnd: HWND) -> bool {
     let mut class = [0u16; 32];
     // SAFETY: Reads into the buffer passed.
     let length =
         unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut class) };
     let length = usize::try_from(length).unwrap_or(0);
-    String::from_utf16_lossy(&class[..length]) == "MuelleSearchWindow"
+    matches!(
+        String::from_utf16_lossy(&class[..length]).as_str(),
+        "MuelleSearchWindow" | "MacUIMission" | "MacUIApps"
+    )
 }
 
 pub(super) fn fullscreen_owner_chain(mut hwnd: HWND, screen: RECT) -> bool {

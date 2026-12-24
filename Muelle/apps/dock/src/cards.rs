@@ -7,7 +7,8 @@ use windows::{
         Foundation::{LPARAM, POINT, WPARAM},
         UI::WindowsAndMessaging::{
             AllowSetForegroundWindow, FindWindowExW, GetSystemMetrics, GetWindowThreadProcessId,
-            HWND_MESSAGE, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, WM_APP,
+            HWND_MESSAGE, PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WM_APP,
         },
     },
     core::w,
@@ -112,7 +113,7 @@ fn pack(anchor: POINT) -> isize {
     ((anchor.y as isize & 0xffff) << 16) | (anchor.x as isize & 0xffff)
 }
 
-/// Whether the companion took the request. It draws on the main display only.
+/// Whether the companion took the request. It draws on the display of `anchor`.
 /// Asked again for what is open, it closes it, as a second press does.
 pub fn show(what: Opens, anchor: POINT) -> bool {
     post(what.code(), anchor)
@@ -126,8 +127,12 @@ pub fn follow(what: Opens, anchor: POINT) -> bool {
 fn post(code: usize, anchor: POINT) -> bool {
     // SAFETY: Read-only lookups, then a posted message to a window of ours.
     unsafe {
-        if !(0..GetSystemMetrics(SM_CXSCREEN)).contains(&anchor.x)
-            || !(0..GetSystemMetrics(SM_CYSCREEN)).contains(&anchor.y)
+        let (left, top) = (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+        );
+        if !(left..left + GetSystemMetrics(SM_CXVIRTUALSCREEN)).contains(&anchor.x)
+            || !(top..top + GetSystemMetrics(SM_CYVIRTUALSCREEN)).contains(&anchor.y)
         {
             return false;
         }
@@ -155,6 +160,8 @@ mod tests {
     #[test]
     fn packs_the_anchor_as_a_mouse_message_does() {
         assert_eq!(pack(POINT { x: 2455, y: 56 }), (56 << 16) | 2455);
+        // A display to the left of the main one.
+        assert_eq!(pack(POINT { x: -100, y: 56 }), (56 << 16) | 0xff9c);
         assert_eq!(Opens::Card(Card::HiddenIcons).code(), 8);
         assert_eq!(Opens::Menu(0).code(), 16);
     }

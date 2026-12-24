@@ -2,10 +2,13 @@
 
 ![Hình nền](wallpaper/hinh-nen-github-3d.png)
 
-- **Thanh trên và dock** kiểu macOS: menu tiếng Việt của ứng dụng đang mở, thẻ Wi‑Fi, âm thanh, pin, lịch, Trung tâm điều khiển, xem trước cửa sổ khi trỏ chuột, Launchpad.
-- **Widget kính mờ** cùng màu với thanh trên, tự đổi theo chế độ sáng/tối của Windows: đồng hồ, thời tiết, lịch, âm lượng, độ sáng, nhạc đang phát, CPU, RAM, ổ đĩa.
+- **Thanh trên và dock** kiểu macOS: menu tiếng Việt của ứng dụng đang mở, thẻ Wi‑Fi, âm thanh, pin, lịch, Trung tâm điều khiển, xem trước cửa sổ khi trỏ chuột.
+- **Bảng Ứng dụng** mở bằng phím Win, thay cho Start của Windows: ứng dụng đã ghim, ứng dụng và tệp dùng gần đây, tất cả ứng dụng dạng lưới, danh sách hoặc danh mục, tìm kiếm, khóa máy, ngủ, tắt máy.
+- **Mission Control** thay cho Task View (Win+Tab) và **hàng ứng dụng có hình cửa sổ** thay cho Alt+Tab.
+- **Widget kính lỏng** cùng màu với thanh trên, tự đổi theo chế độ sáng/tối của Windows: đồng hồ, thời tiết, lịch, âm lượng, độ sáng, nhạc đang phát, CPU, RAM, ổ đĩa, và GPU, NPU, Wi‑Fi nếu máy có.
 - **Thêm tiện ích** bằng chuột phải trên widget: ảnh, ghi chú, việc cần làm, giờ thế giới, đếm ngược và nhiều loại khác.
 - **Hình nền có sóng ánh sáng**, tự nghỉ khi bị ứng dụng che kín.
+- **Nhiều màn hình**: dock, hình nền sóng và widget có trên mọi màn hình; các bảng mở ở màn hình có con trỏ chuột.
 
 ## Trong kho có gì
 
@@ -13,7 +16,7 @@
 |---|---|
 | `Muelle/` | Dock và thanh trên (Rust), sửa từ [Muelle](https://github.com/crafter-station/Muelle) 0.1.48, giấy phép MIT |
 | `MacWidgets/` | Widget cho [Rainmeter](https://www.rainmeter.net), kính vẽ bằng Python (NumPy, Pillow) |
-| `wallpaper/wave/` | `wave.exe` (C++20): sóng ánh sáng, thẻ của thanh trên, thanh trượt, thẻ nhạc, tiện ích |
+| `wallpaper/wave/` | `wave.exe` (C++20): sóng ánh sáng, thẻ của thanh trên, bảng Ứng dụng, Mission Control, Alt+Tab, thanh trượt, thẻ nhạc, tiện ích |
 | `wallpaper/` | Hình nền và mã tạo ra chúng |
 | `dong-goi/` | Bộ cài một file: chạy là xong, có gỡ cài đặt |
 | `build/` | Lệnh dựng dock |

@@ -72,6 +72,8 @@ pub(super) struct DockMirror {
     /// 0 out, 1 away: it hides as the main Dock does (issue #235).
     pub(super) slide: Spring,
     pub(super) hovered: Option<usize>,
+    /// Its previews are open, which take the place of the icon's name.
+    pub(super) previewing: bool,
 }
 
 impl Drop for DockMirror {
@@ -159,6 +161,7 @@ impl DockMirror {
             amount: Spring::at(0.0, HOVER_OMEGA),
             slide: Spring::at(0.0, slide_omega),
             hovered: None,
+            previewing: false,
         })
     }
 
@@ -201,7 +204,7 @@ impl DockMirror {
         let at_rest = self.amount.value == 0.0;
         stage.scene.apply(&Frame {
             state: &state,
-            hovered: self.hovered,
+            hovered: self.hovered.filter(|_| !self.previewing),
             lifts: &lifts,
             drag: None,
             target: None,
@@ -647,8 +650,10 @@ impl App {
         if !was_hovering {
             mirror.place_windows()?;
         }
+        mirror.previewing = self.preview.is_some();
         mirror.render()?;
         self.last_frame = Instant::now();
+        self.aim_mirror_preview(hwnd);
         Ok(())
     }
 
@@ -661,6 +666,10 @@ impl App {
             return Ok(());
         }
         mirror.hovering = false;
+        mirror.previewing = false;
+        self.preview_quiet = None;
+        self.cancel_preview_dwell();
+        let mirror = &mut self.dock_mirrors[index];
         mirror.amount.target = 0.0;
         mirror.place_windows()?;
         mirror.render()?;
@@ -709,6 +718,15 @@ impl App {
         let (Some(id), role) = (entry.id.clone(), entry.role) else {
             return Ok(None);
         };
+        // As on the main Dock: an app with several windows shows them to pick
+        // from, and any other click closes the previews for good.
+        if role == Role::App && self.show_mirror_windows_on_click(&id, hwnd) {
+            return Ok(None);
+        }
+        self.close_preview();
+        if matches!(role, Role::App | Role::Window) {
+            self.quiet_preview(&id);
+        }
         Ok(match role {
             Role::App => self.click_app_on(id, Some(screen)),
             Role::Start => Some(self.open_start(self.mirror_start_anchor(hwnd))),
@@ -743,11 +761,30 @@ impl App {
     }
 
     fn mirror_right_click(&mut self, hwnd: HWND) -> Result<Option<Outside>> {
-        let Some((_, point, _)) = self.mirror_entry_at(hwnd) else {
+        if self.menu_open {
+            return Ok(None);
+        }
+        self.close_preview();
+        self.close_group_view();
+        self.close_folder_stack();
+        let Some(mirror) = self.dock_mirrors.iter().find(|m| m.input == hwnd) else {
             return Ok(None);
         };
-        let _ = point;
-        Ok(None)
+        let Some(stage) = &mirror.stage else {
+            return Ok(None);
+        };
+        let mut point = POINT::default();
+        // SAFETY: Writes only the local point.
+        unsafe { GetCursorPos(&mut point)? };
+        let (along, _) = stage.to_dock(point);
+        let state = magnify(&stage.layout, along, mirror.amount.value, &stage.magnifier);
+        let target = state
+            .icon_at(&stage.layout, along, stage.gap)
+            .and_then(|index| {
+                let entry = stage.key.entries.get(index)?;
+                Some((entry.id.clone()?, entry.role, *state.rects.get(index)?))
+            });
+        Ok(Some(self.menu_request(stage, target, along)))
     }
 }
 

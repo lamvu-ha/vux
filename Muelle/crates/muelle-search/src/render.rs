@@ -7,11 +7,13 @@ use muelle_shell::system::icon_font;
 use windows::System::DispatcherQueueController;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP,
+    D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap, ID2D1DeviceContext,
+    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_ROUNDED_RECT, ID2D1Bitmap, ID2D1DeviceContext,
     ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -240,9 +242,10 @@ fn color(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
 /// Without glass the tint is drawn solid.
 fn tint(material: Material, dark: bool) -> ((u8, u8, u8), f32) {
     match (material, dark) {
-        (Material::Standard, false) => ((248, 248, 250), 0.6),
+        // A bright mist, as the glass of the desktop's widgets.
+        (Material::Standard, false) => ((255, 255, 255), 0.84),
         (Material::Standard, true) => ((32, 32, 36), 0.6),
-        (Material::Frosted, false) => ((246, 248, 252), 0.68),
+        (Material::Frosted, false) => ((255, 255, 255), 0.84),
         (Material::Frosted, true) => ((34, 38, 46), 0.66),
         // Barely tinted, light content: still enough under the text.
         (Material::Clear, _) => ((22, 22, 26), 0.52),
@@ -287,7 +290,7 @@ impl Palette {
             Self {
                 background,
                 rim: if translucent {
-                    color(255, 255, 255, 0.65)
+                    color(255, 255, 255, 0.95)
                 } else {
                     color(0, 0, 0, 0.12)
                 },
@@ -894,6 +897,52 @@ impl Painter<'_> {
         }
     }
 
+    /// The reflections of a mirror, slanting across the glass.
+    fn draw_mirror(&self) -> Result<()> {
+        if !self.look.glass.is_translucent() {
+            return Ok(());
+        }
+        let strength = if self.look.dark { 0.3 } else { 1.0 };
+        let stops = [
+            (0.0, 0.12),
+            (0.14, 0.12),
+            (0.27, 0.45),
+            (0.40, 0.08),
+            (0.47, 0.26),
+            (0.54, 0.0),
+            (1.0, 0.0),
+        ]
+        .map(|(position, alpha)| D2D1_GRADIENT_STOP {
+            position,
+            color: color(255, 255, 255, alpha * strength),
+        });
+        let width = self.look.width;
+        // SAFETY: Drawing on the surface of the frame in progress.
+        unsafe {
+            let height = self.target.surface.GetSize().height;
+            let stops = self.target.surface.CreateGradientStopCollection(
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let brush = self.target.surface.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2 { X: 0.0, Y: 0.0 },
+                    endPoint: Vector2 {
+                        X: width * 0.85,
+                        Y: width * 0.6,
+                    },
+                },
+                None,
+                &stops,
+            )?;
+            self.target
+                .surface
+                .FillRectangle(&rect(0.0, 0.0, width, height), &brush);
+        }
+        Ok(())
+    }
+
     /// A thin edge, which tells the window apart from what is behind it.
     fn draw_rim(&self) {
         // SAFETY: Drawing on the surface of the frame in progress.
@@ -912,7 +961,14 @@ impl Painter<'_> {
             self.target.brush.SetColor(&self.palette.rim);
             self.target
                 .surface
-                .DrawRoundedRectangle(&rim, &self.target.brush, 1.0, None);
+                .DrawRoundedRectangle(&rim, &self.target.brush, 2.0, None);
+            // On a white page the bright edge alone would be lost.
+            if !self.look.dark && self.look.glass.is_translucent() {
+                self.target.brush.SetColor(&color(0, 0, 0, 0.16));
+                self.target
+                    .surface
+                    .DrawRoundedRectangle(&rim, &self.target.brush, 0.5, None);
+            }
         }
     }
 
@@ -940,6 +996,7 @@ impl Painter<'_> {
         unsafe {
             self.target.surface.Clear(Some(&self.palette.background));
         }
+        self.draw_mirror()?;
         self.draw_rim();
         self.draw_contents(view, chip_areas)
     }

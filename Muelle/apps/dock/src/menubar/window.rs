@@ -225,7 +225,7 @@ pub(super) unsafe extern "system" fn bar_proc(
             }
         }
         MUSIC_FOCUS_LOST => app::menu_bar_music_focus_lost(),
-        crate::cards::STATE => app::menu_bar_card_state(w.0),
+        crate::cards::STATE => app::menu_bar_card_state(hwnd.0 as isize, w.0),
         TRAY_CHANGED => app::menu_bar_tray_changed(false),
         TRAY_REGISTRY_CHANGED => app::menu_bar_tray_changed(true),
         WM_RBUTTONUP => {

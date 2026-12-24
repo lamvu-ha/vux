@@ -128,8 +128,8 @@ static void tick(Widget& w, float, float y) {
 
 // ---- weather for the coming days, from where the weather tile gets it ----
 struct Day { int code = 3, hi = 0, lo = 0, dow = 0; }; static std::vector<Day> sky; static std::mutex skyLock; static std::atomic<ULONGLONG> skyAt{0}; static std::atomic<bool> skyBusy{false};
-static Str variable(const wchar_t* n) { wchar_t s[80]{}; GetPrivateProfileStringW(L"Variables", n, L"", s, 80, (folder + L"..\\..\\Panel\\Panel.ini").c_str()); return s; }
-static std::string get(const wchar_t* host, const Str& path) {
+Str panelValue(const wchar_t* n) { wchar_t s[80]{}; GetPrivateProfileStringW(L"Variables", n, L"", s, 80, (folder + L"..\\..\\Panel\\Panel.ini").c_str()); return s; }
+std::string fetchText(const wchar_t* host, const Str& path) {
     std::string r; HINTERNET s = WinHttpOpen(L"Mozilla/5.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0), c = s ? WinHttpConnect(s, host, INTERNET_DEFAULT_HTTPS_PORT, 0) : nullptr, q = c ? WinHttpOpenRequest(c, L"GET", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE) : nullptr;
     if (q) WinHttpSetTimeouts(q, 8000, 8000, 8000, 8000);
     if (q && WinHttpSendRequest(q, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(q, nullptr)) for (DWORD n = 0; r.size() < 200000;) { char b[4096]; if (!WinHttpReadData(q, b, sizeof b, &n) || !n) break; r.append(b, n); }
@@ -142,8 +142,8 @@ static void fetchSky() {
     job([] {
         bool ok = false;
         try {
-            Str lat = variable(L"Lat"), lon = variable(L"Lon"); for (auto* s : {&lat, &lon}) if (s->empty() || s->find_first_not_of(L"-.0123456789") != Str::npos) throw 0;
-            auto s = get(L"api.open-meteo.com", L"/v1/forecast?latitude=" + lat + L"&longitude=" + lon + L"&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6");
+            Str lat = panelValue(L"Lat"), lon = panelValue(L"Lon"); for (auto* s : {&lat, &lon}) if (s->empty() || s->find_first_not_of(L"-.0123456789") != Str::npos) throw 0;
+            auto s = fetchText(L"api.open-meteo.com", L"/v1/forecast?latitude=" + lat + L"&longitude=" + lon + L"&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6");
             auto d = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(s)).GetNamedObject(L"daily"); auto t = d.GetNamedArray(L"time"), c = d.GetNamedArray(L"weather_code"), hi = d.GetNamedArray(L"temperature_2m_max"), lo = d.GetNamedArray(L"temperature_2m_min"); std::vector<Day> v;
             for (UINT i = 0; i < t.Size(); i++) { int y, m, n; Str x(t.GetStringAt(i)); if (swscanf(x.c_str(), L"%d-%d-%d", &y, &m, &n) != 3) throw 0; v.push_back({(int)c.GetNumberAt(i), (int)std::lround(hi.GetNumberAt(i)), (int)std::lround(lo.GetNumberAt(i)), (days(y, m, n) + 1) % 7}); }
             std::lock_guard g(skyLock); sky = v; ok = !v.empty();
@@ -153,7 +153,7 @@ static void fetchSky() {
     });
 }
 static void forecast(Ink& g, Widget&, R b) {
-    fetchSky(); std::vector<Day> v; { std::lock_guard l(skyLock); v = sky; } Str city = variable(L"City"); g.text(city.empty() ? L"Thời tiết" : city, {18, 12, 200, 22}, 15, 700, pen()); g.text(L"Những ngày tới", {190, 12, b.w - 208, 22}, 12.5f, 400, pen(.6f), "r");
+    fetchSky(); std::vector<Day> v; { std::lock_guard l(skyLock); v = sky; } Str city = panelValue(L"City"); g.text(city.empty() ? L"Thời tiết" : city, {18, 12, 200, 22}, 15, 700, pen()); g.text(L"Những ngày tới", {190, 12, b.w - 208, 22}, 12.5f, 400, pen(.6f), "r");
     if (v.empty()) { g.text(skyBusy ? L"Đang tải dự báo…" : L"Chưa có mạng", {0, 74, b.w, 24}, 14, 400, pen(.7f), "c"); return; }
     for (size_t i = 0; i < v.size() && i < 6; i++) {
         float x = 12 + i * 56.f; auto& d = v[i]; int c = d.code; const wchar_t* n = c == 0 ? L"clear" : c <= 2 ? L"partly" : c == 3 ? L"cloudy" : c <= 48 ? L"fog" : c >= 95 ? L"storm" : (c >= 71 && c <= 77) || c == 85 || c == 86 ? L"snow" : L"rain";

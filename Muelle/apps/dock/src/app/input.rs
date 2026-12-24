@@ -230,6 +230,7 @@ impl App {
             return Ok(());
         }
         self.hovering = false;
+        self.preview_quiet = None;
         self.cancel_preview_dwell();
         if self.preview.is_none() {
             self.close_preview();
@@ -353,6 +354,9 @@ impl App {
             return Ok(None);
         }
 
+        if matches!(role, Role::App | Role::Window) {
+            self.quiet_preview(&id);
+        }
         Ok(match role {
             Role::App => self.click_app(id),
             // A click unfolds the group; another click on it folds it back.

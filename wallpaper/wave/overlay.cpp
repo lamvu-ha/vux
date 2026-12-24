@@ -62,13 +62,13 @@ struct Line {
     bool gliding(float room) const { return moving(room) && t > 2.3; }
 };
 
-struct Card {
+struct Song {
     HWND wnd; float u; UINT w, h; bool light = pale();
     Ptr<ID3D11Device> d3; Ptr<ID2D1Factory1> f2; Ptr<ID2D1DeviceContext> dc; Ptr<IDXGISwapChain1> sc; Ptr<IDCompositionDevice> comp; Ptr<IDCompositionTarget> target; Ptr<IDCompositionVisual> visual;
     Ptr<IDWriteFactory> dw; Ptr<IDWriteTextFormat> bold, thin; Line title, artist; Ptr<ID2D1SolidColorBrush> white; Ptr<ID2D1Bitmap1> page; std::map<std::pair<int, int>, Ptr<ID2D1LinearGradientBrush>> brush; float bar[6]{};
 
-    Card(HWND wnd, float u, UINT w, UINT h) : wnd(wnd), u(u), w(w), h(h) {
-        check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, d3.put(), nullptr, nullptr));
+    Song(HWND wnd, float u, UINT w, UINT h) : wnd(wnd), u(u), w(w), h(h) {
+        check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, nullptr, 0, D3D11_SDK_VERSION, d3.put(), nullptr, nullptr));
         auto dx = d3.as<IDXGIDevice1>(); dx->SetMaximumFrameLatency(1);
         check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), nullptr, f2.put_void()));
         Ptr<ID2D1Device> dev; check_hresult(f2->CreateDevice(dx.get(), dev.put())); check_hresult(dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, dc.put()));
@@ -108,7 +108,7 @@ struct Card {
     }
     bool gliding() const { return title.gliding(TEXT * u) || artist.gliding(TEXT * u); }
     // False once nothing moves any more.
-    bool draw(double t, double dt, float level, bool playing, int refreshes) {
+    bool draw(double t, double dt, float level, bool playing) {
         if (!page) {
             Ptr<IDXGISurface> s; check_hresult(sc->GetBuffer(0, __uuidof(IDXGISurface), s.put_void()));
             auto pr = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
@@ -124,7 +124,7 @@ struct Card {
             float x = (134.6f + i * 2.45f) * u, b = std::max(bar[i], 1.6f) * u / 2, r = .57f * u;
             dc->FillRoundedRectangle({{x, 19 * u - b, x + 1.15f * u, 19 * u + b}, r, r}, white.get());
         }
-        check_hresult(dc->EndDraw()); dc->SetTarget(nullptr); check_hresult(sc->Present((UINT)refreshes, 0));
+        check_hresult(dc->EndDraw()); dc->SetTarget(nullptr); Ptr<ID3D11DeviceContext> c; d3->GetImmediateContext(c.put()); c->Flush(); beat(saving ? 24 : gliding() ? 72 : 36); check_hresult(sc->Present(0, 0));
         return busy;
     }
 };
@@ -142,7 +142,10 @@ bool pale() {
     return is;
 }
 
-HWND panelWindow() { HWND h = nullptr; EnumWindows(find, (LPARAM)&h); return h; }
+HWND panelWindow() {
+    static std::mutex one; static ULONGLONG at = 0; static HWND h = nullptr; std::lock_guard g(one); ULONGLONG t = GetTickCount64(); if (t - at < 100 && (!h || IsWindow(h))) return h; at = t;
+    h = nullptr; EnumWindows(find, (LPARAM)&h); return h;
+}
 
 void layOver(HWND wnd, HWND panel, int x, int y, int w, int h) {
     HWND above = GetWindow(panel, GW_HWNDPREV), p = above; wchar_t c[40]{};      // several of ours may lie on it
@@ -154,9 +157,8 @@ void layOver(HWND wnd, HWND panel, int x, int y, int w, int h) {
 void overlay() {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     WNDCLASSW c{}; c.lpfnWndProc = DefWindowProcW; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"MacUIMusic"; RegisterClassW(&c);
-    HWND wnd = nullptr, panel = nullptr; std::unique_ptr<Card> card; Ear ear; int seen = -1; bool shown = false, rest = false, busy = true, wasPlaying = false;
+    HWND wnd = nullptr, panel = nullptr; std::unique_ptr<Song> card; Ear ear; int seen = -1; bool shown = false, rest = false, busy = true, wasPlaying = false;
     ULONGLONG checked = 0; LARGE_INTEGER hz, last, qpc; QueryPerformanceFrequency(&hz); QueryPerformanceCounter(&last); double t = 0; std::wstring title, artist; bool on = false, playing = false;
-    DEVMODEW mode{}; mode.dmSize = sizeof mode; EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode); double rate = mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 60;
     for (;;) {
         MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
         try {
@@ -166,20 +168,20 @@ void overlay() {
                 checked = GetTickCount64(); panel = panelWindow();
                 if (wnd && (!IsWindow(wnd) || !panel || GetWindow(wnd, GW_OWNER) != panel)) { card.reset(); if (IsWindow(wnd)) DestroyWindow(wnd); wnd = nullptr; shown = false; }
                 RECT r{}; if (panel) GetWindowRect(panel, &r);
-                int sh = GetSystemMetrics(SM_CYSCREEN), sw = GetSystemMetrics(SM_CXSCREEN); float u = sh / 950.f; int x = r.left + (int)std::lround(LEFT * u), y = r.top + (int)std::lround(TOP * u), w = (int)std::lround(WIDE * u), h = (int)std::lround(HIGH * u);
+                int sh = GetSystemMetrics(SM_CYSCREEN); float u = sh / 950.f; int x = r.left + (int)std::lround(LEFT * u), y = r.top + (int)std::lround(TOP * u), w = (int)std::lround(WIDE * u), h = (int)std::lround(HIGH * u);
                 if (panel && on && !wnd) wnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"MacUIMusic", L"", WS_POPUP, x, y, w, h, panel, nullptr, GetModuleHandleW(nullptr), nullptr);
                 if (wnd && card && (card->w != (UINT)w || card->h != (UINT)h || card->light != pale())) card.reset();
-                if (wnd && !card && on) { SetLayeredWindowAttributes(wnd, 0, 255, LWA_ALPHA); card = std::make_unique<Card>(wnd, u, (UINT)w, (UINT)h); card->write(card->title, title, card->bold.get()); card->write(card->artist, artist, card->thin.get()); busy = true; }
+                if (wnd && !card && on) { SetLayeredWindowAttributes(wnd, 0, 255, LWA_ALPHA); card = std::make_unique<Song>(wnd, u, (UINT)w, (UINT)h); card->write(card->title, title, card->bold.get()); card->write(card->artist, artist, card->thin.get()); busy = true; }
                 bool want = wnd && card && on && IsWindowVisible(panel);
                 if (want != shown && wnd) { ShowWindow(wnd, want ? SW_SHOWNOACTIVATE : SW_HIDE); shown = want; busy = true; }
                 if (shown) {
                     layOver(wnd, panel, x, y, w, h);
-                    rest = covered(sw, sh) || locked();
+                    rest = covered() || locked();
                 }
             }
             if (!shown || rest || !busy) { MsgWaitForMultipleObjects(0, nullptr, FALSE, shown ? 100 : 200, QS_ALLINPUT); QueryPerformanceCounter(&last); continue; }
             QueryPerformanceCounter(&qpc); double dt = std::min((qpc.QuadPart - last.QuadPart) / (double)hz.QuadPart, .1); last = qpc; t += dt;
-            busy = card->draw(t, dt, playing ? ear.level(dt, t) : 0, playing, (int)std::clamp(std::round(rate / (saving || !card->gliding() ? 30 : 60)), 1., 4.));
+            busy = card->draw(t, dt, playing ? ear.level(dt, t) : 0, playing);
         } catch (...) { card.reset(); Sleep(1000); }
     }
 }
