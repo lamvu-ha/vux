@@ -7,7 +7,7 @@
 - **Mission Control** thay cho Task View (Win+Tab) và **hàng ứng dụng có hình cửa sổ** thay cho Alt+Tab.
 - **Widget kính lỏng** cùng màu với thanh trên, tự đổi theo chế độ sáng/tối của Windows: đồng hồ, thời tiết, lịch, âm lượng, độ sáng, nhạc đang phát, CPU, RAM, ổ đĩa, và GPU, NPU, Wi‑Fi nếu máy có.
 - **Thêm tiện ích** bằng chuột phải trên widget: ảnh, ghi chú, việc cần làm, giờ thế giới, đếm ngược và nhiều loại khác.
-- **Hình nền có sóng ánh sáng**, tự nghỉ khi bị ứng dụng che kín.
+- **Hình nền có sóng ánh sáng**, đổi màu như đèn bàn phím: chọn hoặc phối tối đa 8 màu, đứng yên, chảy, đổi dần hoặc thở. Tự nghỉ khi bị ứng dụng che kín.
 - **Nhiều màn hình**: dock, hình nền sóng và widget có trên mọi màn hình; các bảng mở ở màn hình có con trỏ chuột.
 
 ## Trong kho có gì

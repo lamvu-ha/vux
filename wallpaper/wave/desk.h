@@ -112,6 +112,8 @@ void missionKeys(); void missionToggle(bool instead); void missionLeave(); bool 
 bool app(HWND h, bool any = false); DWORD hidden(HWND h); Str key(HWND h, bool& id); void pressKeys(std::initializer_list<WORD> k);
 // ---- the Applications panel (apps.cpp) ----
 void panelToggle(bool instead = false); void appUsed(const Str& key); HWND beforeStart(); void startBack(); bool panelFrame(); bool panelOpen(); void panelLost(); void takeKeys(HWND h); Str fold(const Str& s);
+// ---- the panel of the colours (hue.cpp) ----
+const float HUE_W = 380, HUE_H = 550; void hueOpen(); void hueDraw(float a); bool hueMouse(UINT m, float x, float y); void hueKey(wchar_t c); int hueHover(); void stillSoon(int ms);       // the last: the wallpaper itself, once the colours are chosen, desk.cpp
 // ---- things with a mass (rings.cpp, live.cpp, pills.cpp) ----
 struct Spring { float x = 0, v = 0; void step(float to, float w, float damp, float dt) { v += ((to - x) * w * w - 2 * damp * w * v) * dt; x += v * dt; } };
 inline Col mix(Col a, Col b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t}; }

@@ -4,6 +4,17 @@ Texture2D back : register(t0); Texture2D front : register(t1); Texture2D glow : 
 cbuffer C : register(b0) { float2 size; float t; float sheen; };       // sheen: 1 without the light over the slabs, 2 with it everywhere, for finding out what moves
 cbuffer Spots : register(b1) { float4 place[512]; };   // the pieces to draw, as shares of the screen
 
+cbuffer Hues : register(b2) { float4 hue[33]; float4 how; };          // the colours chosen; how: whether there are any, where they start, how much of them the screen shows (below 0: from first to last, once), how strong
+
+// The picture is made of one red: that share of each pixel takes the chosen colour of its place. White, grey and the window's yellow and green dots stay.
+float3 dyed(float3 c, float2 p)
+{
+    float low = min(c.r, min(c.g, c.b)), d = max(c.r, max(c.g, c.b)) - low; if (how.x < .5 || d < .0005) return c;
+    float lean = (c.g - c.b) / d, at = (p.x * .82 + p.y * .42) / 1386 + lean * .05;
+    at = 32 * (how.z < 0 ? saturate(at) : frac(at * how.z - how.y + 8)); int i = min((int)at, 31); float3 to = lerp(hue[i].rgb, hue[i + 1].rgb, at - i) * how.w;
+    return lerp(low + d * to, c, smoothstep(.55, .72, lean));
+}
+
 // The picture fills screens of any shape, cut at the edges as Windows' "Fill" does.
 float2 page(float2 at) { float2 k = size / max(size.x / 1280, size.y / 800) / float2(1280, 800); return .5 + (at / size - .5) * k; }
 
@@ -83,6 +94,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target
     f.rgb += f.a * float3(.10, .018, .022) * sweep * smoothstep(.02, .08, lum);
 
     col = f.rgb + (1 - f.a) * (1 - exp(-col * 1.12));
+    col = dyed(col, p);
     float noise = frac(52.9829189 * frac(dot(pos.xy, float2(.06711056, .00583715))));
     return float4(col + (noise - .5) / 255, 1);
 }

@@ -197,7 +197,7 @@ static void listApps() {
 static Str wallpaper() { wchar_t p[600]{}; DWORD n = sizeof p; RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper", RRF_RT_REG_SZ, nullptr, p, &n); return p; }
 static void listWalls() {
     int session = st.session; job([session] {
-        wchar_t pack[MAX_PATH]{}; ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Programs\\MacUI\\Hinh nen", pack, MAX_PATH); std::vector<Str> dirs{L"E:\\MacUI\\wallpaper", pack}; Str now = wallpaper(); if (size_t i = now.find_last_of(L'\\'); i != Str::npos && lstrcmpiW(now.substr(0, i).c_str(), dirs[0].c_str()) && lstrcmpiW(now.substr(0, i).c_str(), pack)) dirs.push_back(now.substr(0, i)); wchar_t win[MAX_PATH]; GetWindowsDirectoryW(win, MAX_PATH); Str web = Str(win) + L"\\Web\\Wallpaper"; WIN32_FIND_DATAW d;
+        wchar_t pack[MAX_PATH]{}; ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Programs\\MacUI\\Hinh nen", pack, MAX_PATH); std::vector<Str> dirs{L"E:\\MacUI\\wallpaper", pack}; Str now = wallpaper(); if (size_t i = now.find_last_of(L'\\'); i != Str::npos && lstrcmpiW(now.substr(0, i + 1).c_str(), folder.c_str()) && lstrcmpiW(now.substr(0, i).c_str(), dirs[0].c_str()) && lstrcmpiW(now.substr(0, i).c_str(), pack)) dirs.push_back(now.substr(0, i)); wchar_t win[MAX_PATH]; GetWindowsDirectoryW(win, MAX_PATH); Str web = Str(win) + L"\\Web\\Wallpaper"; WIN32_FIND_DATAW d;
         if (HANDLE h = FindFirstFileW((web + L"\\*").c_str(), &d); h != INVALID_HANDLE_VALUE) { do if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY && d.cFileName[0] != L'.') dirs.push_back(web + L"\\" + d.cFileName); while (FindNextFileW(h, &d)); FindClose(h); }
         std::vector<Wall> v; static const std::pair<const wchar_t*, const wchar_t*> NAMES[]{{L"hinh-nen-github-3d", L"GitHub 3D, sóng sáng"}, {L"hinh-nen-github", L"GitHub"}, {L"hinh-nen-chieu-sau", L"GitHub, chiều sâu"}, {L"hinh-nen-code", L"Trang code phát sáng"}};
         for (auto& dir : dirs) if (HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &d); h != INVALID_HANDLE_VALUE) { int n = 0; do { Str f = d.cFileName; size_t dot = f.find_last_of(L'.'); if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || dot == Str::npos) continue; Str e = fold(f.substr(dot)); if (e != L".png" && e != L".jpg" && e != L".jpeg") continue; Str nice = f.substr(0, dot); bool known = false; for (auto& p : NAMES) if (nice == p.first) nice = p.second, known = true; if (!known) { size_t s = dir.find_last_of(L'\\'); nice = (dir.rfind(web, 0) == 0 ? dir.substr(s + 1) + L" " : Str()) + nice; } v.push_back({dir + L"\\" + f, nice, nullptr}); } while (FindNextFileW(h, &d) && ++n < 60); FindClose(h); }
@@ -206,6 +206,17 @@ static void listWalls() {
     });
 }
 static void setWall(Str p) { job([p] { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)p.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE); }); }
+// The picture of the waves in the chosen colours, for all that takes its own from the wallpaper: the glass of the widgets, the bars, the lock screen's way back.
+static const wchar_t OURS[] = L"hinh-nen-github-3d"; static bool ours(const Str& p) { return p.find(OURS) != Str::npos; }
+void stillSoon(int ms) {
+    static std::atomic<int> asked{0}; static std::mutex one; int me = ++asked;
+    job([me, ms] {
+        Sleep(ms); if (asked != me) return; std::lock_guard l(one); if (asked != me) return; Str was = wallpaper(), to;
+        if (tint().c.empty()) { wchar_t pack[MAX_PATH]{}; ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Programs\\MacUI\\Hinh nen\\", pack, MAX_PATH); for (Str d : {Str(L"E:\\MacUI\\wallpaper\\"), Str(pack)}) if (Str f = d + OURS + L".png"; to.empty() && GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES) to = f; }
+        if (to.empty()) { Str a = folder + OURS + L"-mau-1.png", b = folder + OURS + L"-mau-2.png"; to = lstrcmpiW(was.c_str(), a.c_str()) ? a : b; if (!saveStill(to)) return; }      // under another name, or nobody would notice
+        if (lstrcmpiW(was.c_str(), to.c_str())) SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)to.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    });
+}
 Pic freeze() {                             // what is on the screen now, blurred, for the glass of the menu
     int w = scr.right - scr.left, h = scr.bottom - scr.top; Pixels p{(UINT)w / 4, (UINT)h / 4}; p.p.resize((size_t)p.w * p.h * 4); BITMAPINFO i{}; i.bmiHeader = {sizeof(BITMAPINFOHEADER), (LONG)p.w, -(LONG)p.h, 1, 32, BI_RGB, 0, 0, 0, 0, 0}; void* bits = nullptr;
     HDC s = GetDC(nullptr), m = CreateCompatibleDC(s); HBITMAP b = CreateDIBSection(s, &i, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ was = SelectObject(m, b); SetStretchBltMode(m, HALFTONE); StretchBlt(m, 0, 0, p.w, p.h, s, scr.left, scr.top, w, h, SRCCOPY); GdiFlush(); memcpy(p.p.data(), bits, p.p.size()); SelectObject(m, was); DeleteObject(b); DeleteDC(m); ReleaseDC(nullptr, s);
@@ -222,13 +233,14 @@ static bool stage(int mode) {
 }
 static void unstage() { auto f = st.after; HWND h = st.wnd; int s = st.session + 1; st = {}; st.session = s; if (h) DestroyWindow(h); if (f) f(); if (!st.wnd && g.d3) { g.dev->ClearResources(); if (auto t = g.d3.try_as<IDXGIDevice3>()) t->Trim(); } }
 static void gallery(int tab) { if (!stage(2)) return; st.tab = tab; st.find.clear(); st.scroll = st.aim = 0; listApps(); listWalls(); arrange(); }
+static R hueBox; static void colours(int px, int py) { hueOpen(); float x = px / u, y = py / u; hueBox = {std::clamp(x, 12.f, SW - HUE_W - 12), std::clamp(y - 60, 40.f, 950 - HUE_H - 90), HUE_W, HUE_H}; stage(3); }
 static void remove(Widget* w) { if (!alive(w)) return; w->leaving = true; w->left = clockNow(); keep(); }
 static void openMenu(int px, int py, Widget* w) {
     if (st.wnd) return;
     On on(screenAt({px, py})); px -= scr.left; py -= scr.top; auto show = [at = scr](int tab) { return [=] { On on(at); gallery(tab); }; };
     if (w && w->kind->choose) st.items.push_back({w->kind->choose, w->kind->start && w->data.find(L'\\') != Str::npos && w->kind->id[0] != L'p' ? L'\xE70F' : w->kind->id[0] == L'p' ? L'\xE8B9' : L'\xE72C', false, [w] { if (alive(w)) w->kind->chosen(*w); }});
     st.items.push_back({L"Thêm tiện ích", L'\xE710', false, show(0)}); if (editing) st.items.push_back({L"Xong", L'\xE73E', false, [] { editing = false; changed(nullptr); }}); else if (!list.empty()) st.items.push_back({L"Sắp xếp tiện ích", L'\xE7C2', false, [] { editing = true; changed(nullptr); }});
-    st.items.push_back({L"Đổi hình nền", L'\xE771', false, show(2)}); st.items.push_back({L"Cài đặt Windows", L'\xE713', false, [] { launch(L"ms-settings:personalization"); }}); if (w) st.items.push_back({L"Xóa tiện ích", L'\xE74D', true, [w] { remove(w); }});
+    st.items.push_back({L"Đổi hình nền", L'\xE771', false, show(2)}); if (static const bool waves = GetFileAttributesW((folder + L"back.png").c_str()) != INVALID_FILE_ATTRIBUTES; waves) st.items.push_back({L"Đổi màu nền", L'\xE790', false, [at = scr, px, py] { On on(at); colours(px, py); }}); st.items.push_back({L"Cài đặt Windows", L'\xE713', false, [] { launch(L"ms-settings:personalization"); }}); if (w) st.items.push_back({L"Xóa tiện ích", L'\xE74D', true, [w] { remove(w); }});
     auto items = st.items; float x = px / u, y = py / u, h = 16 + 46.f * items.size(), ww = 242; st.menu = {x + ww > SW - 10 ? std::max(10.f, x - ww) : x, y + h > 940 ? std::max(40.f, y - h) : y, ww, h}; if (!stage(1)) st.items.clear();
 }
 void glassOver(R b, float r, Col tint, float a, ID2D1Bitmap1* back) {
@@ -242,11 +254,13 @@ static void sample(int i) {                       // a widget drawn once into a 
 }
 static bool drawStage() {
     On on(st.scr);
-    double now = clockNow(); bool busy = false; float in = ease((now - st.since) / (st.mode == 1 ? .22 : .42)), out = st.closing ? (float)std::clamp((now - st.closing) / (st.mode == 1 ? .12 : .20), 0., 1.) : 0; if (now - st.since < .45 || st.closing) busy = true;
+    double now = clockNow(); bool busy = false, small = st.mode != 2; float in = ease((now - st.since) / (small ? .22 : .42)), out = st.closing ? (float)std::clamp((now - st.closing) / (small ? .12 : .20), 0., 1.) : 0; if (now - st.since < .45 || st.closing) busy = true;
     if (st.closing && out >= 1) { unstage(); return false; }
     if (st.mode == 2) for (auto& c : st.cards) if (c.what == 0 && !st.samples[c.i]) { g.dc->BeginDraw(); sample(c.i); check_hresult(g.dc->EndDraw()); }
     st.on->begin(); { At a(D2D1::Matrix3x2F::Scale(u, u));
-        if (st.mode == 1) {
+        if (st.mode == 3) {
+            float k = (.8f + .2f * in) * (1 - .06f * out), a = in * (1 - out); R b = hueBox; At z(D2D1::Matrix3x2F::Scale(k, k, {b.x + 20, b.y + 60})); shadow(b, 28, 1.1f * a); glassOver(b, 28, pale() ? rgb(0xffffff, .84f) : rgb(0x211d27, .72f), a, st.back.get()); At o(move(b.x, b.y)); hueDraw(a);
+        } else if (st.mode == 1) {
             float k = (.7f + .3f * in) * (1 - .06f * out), a = in * (1 - out); R b = st.menu; At z(D2D1::Matrix3x2F::Scale(k, k, {b.x + 20, b.y + 10})); shadow(b, 26, 1.1f * a); glassOver(b, 26, pale() ? rgb(0xffffff, .72f) : rgb(0x2a1f30, .46f), a, st.back.get());
             for (size_t i = 0; i < st.items.size(); i++) { auto& t = st.items[i]; float y = b.y + 8 + i * 46.f; Col c = t.red ? rgb(pale() ? 0xc4121f : 0xff6b63, a) : pen(a); if ((int)i == st.hover) g.rect({b.x + 8, y + 1, b.w - 16, 44}, 18, pale() ? pen(.10f * a) : white(.15f * a)); g.icon(t.sign, b.x + 35, y + 23, 19, c); g.text(t.name, {b.x + 62, y, b.w - 74, 46}, 16.5f, 400, c); }
         } else {
@@ -261,7 +275,7 @@ static bool drawStage() {
                 auto& c = st.cards[i]; R r = c.r; r.y += top + 8 - st.scroll; if (r.y > 950 || r.y + r.h + 50 < top) continue; bool h = (int)i == st.hover; float k = h ? 1.035f : 1; At z(D2D1::Matrix3x2F::Scale(k, k, {r.x + r.w / 2, r.y + r.h / 2}));
                 if (c.what == 0) { shadow(r, 26, .6f); g.dc->DrawBitmap(st.samples[c.i].get(), r.d(), 1.f, D2D1_INTERPOLATION_MODE_LINEAR); g.text(kinds[c.i].name, {r.x, r.y + r.h + 7, r.w, 20}, 14.5f, 700, white(), "c"); g.text(kinds[c.i].about, {r.x - 6, r.y + r.h + 26, r.w + 12, 18}, 12, 400, white(.55f), "c"); }
                 if (c.what == 1) { auto& a = st.apps[c.i]; if (h) g.rect({r.x - 8, r.y - 4, r.w + 16, r.h + 32}, 16, white(.12f)); if (a.pic) g.dc->DrawBitmap(a.pic.get(), D2D1::RectF(r.x + 8, r.y + 6, r.x + 62, r.y + 60), 1.f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC); else g.rect({r.x + 10, r.y + 8, 50, 50}, 13, white(.1f)); g.text(a.name, {r.x - 9, r.y + 66, r.w + 18, 18}, 11.5f, 400, white(.92f), "c"); }
-                if (c.what == 2) { auto& a = st.walls[c.i]; bool cur = !lstrcmpiW(a.path.c_str(), current.c_str()); shadow(r, 16, .5f); if (a.pic) g.cover(a.pic.get(), r, 16); else g.dc->FillGeometry(g.shape(r, 16).get(), g.ink(white(.08f))); g.dc->DrawGeometry(g.shape(r, 16).get(), g.ink(cur ? rgb(0x4da3ff) : white(.22f)), cur ? 3.f : 1.f); g.text(a.name + (cur ? L"  ✓" : L""), {r.x, r.y + r.h + 7, r.w, 20}, 13, 600, white(.92f), "c"); }
+                if (c.what == 2) { auto& a = st.walls[c.i]; bool cur = !lstrcmpiW(a.path.c_str(), current.c_str()) || (ours(a.path) && ours(current)); shadow(r, 16, .5f); if (a.pic) g.cover(a.pic.get(), r, 16); else g.dc->FillGeometry(g.shape(r, 16).get(), g.ink(white(.08f))); g.dc->DrawGeometry(g.shape(r, 16).get(), g.ink(cur ? rgb(0x4da3ff) : white(.22f)), cur ? 3.f : 1.f); g.text(a.name + (cur ? L"  ✓" : L""), {r.x, r.y + r.h + 7, r.w, 20}, 13, 600, white(.92f), "c"); }
                 if (c.what == 3) { g.dc->FillGeometry(g.shape(r, 16).get(), g.ink(white(.10f))); g.dc->DrawGeometry(g.shape(r, 16).get(), g.ink(white(.25f)), 1.f); g.icon(L'\xE8B9', r.x + r.w / 2, r.y + r.h / 2, 34, white(.85f)); g.text(L"Chọn ảnh từ máy…", {r.x, r.y + r.h + 7, r.w, 20}, 13, 600, white(.92f), "c"); }
                 if (h && c.what < 2) { float e = c.what ? 12 : 0; g.dot(r.x + 4 + e, r.y + 4 + e / 2, 12, rgb(0x34c759)); g.line(r.x - 1.5f + e, r.y + 4 + e / 2, r.x + 9.5f + e, r.y + 4 + e / 2, 2.2f, white()); g.line(r.x + 4 + e, r.y - 1.5f + e / 2, r.x + 4 + e, r.y + 9.5f + e / 2, 2.2f, white()); }
             }
@@ -269,9 +283,14 @@ static bool drawStage() {
         } }
     st.on->end(); st.dirty = false; return busy;
 }
-static int under(float x, float y) { if (st.mode == 1) { if (!st.menu.has(x, y)) return -1; int i = (int)std::floor((y - st.menu.y - 8) / 46); return i >= 0 && i < (int)st.items.size() ? i : -1; } float top = SHEET_Y + VIEW; if (y < top) return -1; for (size_t i = 0; i < st.cards.size(); i++) { R r = st.cards[i].r; r.y += top + 8 - st.scroll; r.h += 22; if (r.has(x, y)) return (int)i; } return -1; }
+static int under(float x, float y) { if (st.mode == 3) return -1; if (st.mode == 1) { if (!st.menu.has(x, y)) return -1; int i = (int)std::floor((y - st.menu.y - 8) / 46); return i >= 0 && i < (int)st.items.size() ? i : -1; } float top = SHEET_Y + VIEW; if (y < top) return -1; for (size_t i = 0; i < st.cards.size(); i++) { R r = st.cards[i].r; r.y += top + 8 - st.scroll; r.h += 22; if (r.has(x, y)) return (int)i; } return -1; }
 static LRESULT CALLBACK stageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     On on(st.scr); float x = GET_X_LPARAM(l) / u, y = GET_Y_LPARAM(l) / u; if (h != st.wnd) return DefWindowProcW(h, m, w, l);
+    if (st.mode == 3 && !st.closing) {
+        float a = x - hueBox.x, b = y - hueBox.y; bool in = hueBox.has(x, y);
+        if (m == WM_LBUTTONDOWN) { if (!in) { dismiss(); return 0; } SetCapture(h); } if (m == WM_LBUTTONUP) { ReleaseCapture(); st.deep = false; } if (m == WM_RBUTTONUP && !in) { dismiss(); return 0; }
+        if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_RBUTTONUP) { if (hueMouse(m, a, b)) st.dirty = true; st.hover = hueHover(); return 0; } if (m == WM_CHAR && w != 27) { hueKey((wchar_t)w); st.dirty = true; return 0; }
+    }
     switch (m) {
     case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, (LPCWSTR)(st.hover >= 0 ? IDC_HAND : IDC_ARROW))); return TRUE;
     case WM_MOUSEMOVE: { int i = under(x, y); if (i != st.hover) { st.hover = i; st.dirty = true; } return 0; }
@@ -282,7 +301,7 @@ static LRESULT CALLBACK stageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int i = under(x, y); if (st.mode == 1) { if (i >= 0 && m == WM_LBUTTONUP) { auto f = st.items[i].act; dismiss(f); } else if (!st.menu.has(x, y)) dismiss(); return 0; }
         if (y < SHEET_Y || x < sheetX() || x > sheetX() + SHEET_W) { dismiss(); return 0; } if (m == WM_RBUTTONUP) return 0;
         for (int t = 0; t < 3; t++) if (tabAt(t).has(x, y) && t != st.tab) { st.tab = t; st.scroll = st.aim = 0; st.find.clear(); arrange(); return 0; }
-        if (i >= 0) { auto c = st.cards[i]; if (c.what == 0) { auto* k = &kinds[c.i]; dismiss([k] { add(k, L""); }); } else if (c.what == 1) { Str d = st.apps[c.i].id + L"?" + st.apps[c.i].name; dismiss([d] { add(&appKind, d); }); } else if (c.what == 2) { setWall(st.walls[c.i].path); st.dirty = true; job([] { Sleep(700); later([] { st.dirty = st.wnd != nullptr; }); }); } else dismiss([] { job([] { auto v = askPictures(false); if (!v.empty()) setWall(v[0]); }); }); } return 0; }
+        if (i >= 0) { auto c = st.cards[i]; if (c.what == 0) { auto* k = &kinds[c.i]; dismiss([k] { add(k, L""); }); } else if (c.what == 1) { Str d = st.apps[c.i].id + L"?" + st.apps[c.i].name; dismiss([d] { add(&appKind, d); }); } else if (c.what == 2) { if (ours(st.walls[c.i].path)) stillSoon(0); else setWall(st.walls[c.i].path); st.dirty = true; job([] { Sleep(700); later([] { st.dirty = st.wnd != nullptr; }); }); } else dismiss([] { job([] { auto v = askPictures(false); if (!v.empty()) setWall(v[0]); }); }); } return 0; }
     case WM_MOUSEWHEEL: if (st.mode == 2) { st.aim = std::clamp(st.aim - GET_WHEEL_DELTA_WPARAM(w) * .9f, 0.f, std::max(0.f, st.tall - (950 - SHEET_Y - VIEW))); st.dirty = true; } return 0;
     case WM_KEYDOWN: if (w == VK_ESCAPE) { if (st.mode == 2 && !st.find.empty()) { st.find.clear(); arrange(); } else dismiss(); } return 0;
     case WM_CHAR: if (st.mode == 2 && !st.closing) { if (w == 8) { if (!st.find.empty()) st.find.pop_back(); } else if (w >= 32 && w != 127 && st.find.size() < 40) st.find += (wchar_t)w; else return 0; st.scroll = st.aim = 0; arrange(); } return 0;

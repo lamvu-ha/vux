@@ -1,6 +1,7 @@
 // Animates the light waves of the GitHub wallpaper, behind the desktop icons.
 //   wave.exe                    run (one copy), using back.png, front.png and wave.hlsl beside it
 //   wave.exe --shot T out.png   save the frame at T seconds, for the still wallpaper
+//   wave.exe --still out.png    the same in the colours chosen, as the wallpaper under the waves
 //   wave.exe --steps T n        check that drawing piece by piece gives the same picture as drawing it whole
 //   wave.exe --quit             end the running copy
 //   wave.exe --menu             open the widgets' menu at the mouse
@@ -71,7 +72,7 @@ void beat(double fps) {
 
 struct Renderer {
     Com<ID3D11Device> dev; Com<ID3D11DeviceContext> ctx; Com<ID3D11VertexShader> vs; Com<ID3D11PixelShader> ps, light;
-    Com<ID3D11Buffer> cb, spots; static const UINT MOST = 512; Com<ID3D11SamplerState> smp; Com<ID3D11ShaderResourceView> tex[2], glow; Com<ID3D11RenderTargetView> glowTo; UINT gw = 0, gh = 0;
+    Com<ID3D11Buffer> cb, spots, hues; bool moving = false; static const UINT MOST = 512; Com<ID3D11SamplerState> smp; Com<ID3D11ShaderResourceView> tex[2], glow; Com<ID3D11RenderTargetView> glowTo; UINT gw = 0, gh = 0;
     Com<IWICImagingFactory> wic;
 
     void init() {
@@ -83,7 +84,7 @@ struct Renderer {
         ok(dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps));
         ok(dev->CreatePixelShader(l->GetBufferPointer(), l->GetBufferSize(), nullptr, &light));
         D3D11_BUFFER_DESC b{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0}; ok(dev->CreateBuffer(&b, nullptr, &cb));
-        b.ByteWidth = MOST * 16; b.Usage = D3D11_USAGE_DYNAMIC; b.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE; ok(dev->CreateBuffer(&b, nullptr, &spots));
+        b.ByteWidth = 34 * 16; ok(dev->CreateBuffer(&b, nullptr, &hues)); dye({}, 0); b.ByteWidth = MOST * 16; b.Usage = D3D11_USAGE_DYNAMIC; b.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE; ok(dev->CreateBuffer(&b, nullptr, &spots));
         D3D11_SAMPLER_DESC s{}; s.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; s.MaxLOD = D3D11_FLOAT32_MAX;
         ok(dev->CreateSamplerState(&s, &smp));
         load(L"back.png", &tex[0]); load(L"front.png", &tex[1]);
@@ -105,6 +106,10 @@ struct Renderer {
         ok(dev->CreateTexture2D(&t, &data, &tx)); ok(dev->CreateShaderResourceView(tx, nullptr, view));
     }
     using Rects = std::vector<RECT>;
+    void dye(const Tint& t, double phase) {               // phase: how many times all the colours have passed
+        struct { D3DCOLORVALUE c[33]; float how[4]; } b{}; moving = !t.c.empty() && t.way; double at = phase - std::floor(phase); if (!t.c.empty()) tintLight(t, b.c);
+        b.how[0] = !t.c.empty(); b.how[1] = t.way == 1 || t.way == 2 ? (float)(t.way == 2 ? 1 - at : at) : 0; b.how[2] = t.way == 1 ? .9f : t.way == 2 ? 0 : -1; b.how[3] = t.way == 3 ? (float)(.72 + .48 * std::cos(at * 6.283185307)) : 1.2f; ctx->UpdateSubresource(hues, 0, nullptr, &b, 0, 0);
+    }
     void lamp(UINT w, UINT h) {                          // the ribbons' own picture, half the size of the screen
         if (gw == w / 2 && gh == h / 2) return;
         gw = w / 2; gh = h / 2; Com<ID3D11Texture2D> tx;
@@ -124,8 +129,8 @@ struct Renderer {
         D3D11_VIEWPORT vp{0, 0, (float)w, (float)h, 0, 1}; ctx->RSSetViewports(1, &vp);
         ctx->OMSetRenderTargets(1, &to, nullptr); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         ctx->VSSetShader(vs, nullptr, 0); ctx->PSSetShader(ps, nullptr, 0);
-        ID3D11Buffer *bufs[]{cb.p}, *places[]{spots.p}; ID3D11ShaderResourceView* v[]{tex[0].p, tex[1].p, extra}; ID3D11SamplerState* sm[]{smp.p};
-        ctx->VSSetConstantBuffers(1, 1, places); ctx->PSSetConstantBuffers(0, 1, bufs); ctx->PSSetShaderResources(0, 3, v); ctx->PSSetSamplers(0, 1, sm); ctx->DrawInstanced(4, all ? 1 : (UINT)only.size(), 0, 0);
+        ID3D11Buffer *bufs[]{cb.p}, *places[]{spots.p}, *colours[]{hues.p}; ID3D11ShaderResourceView* v[]{tex[0].p, tex[1].p, extra}; ID3D11SamplerState* sm[]{smp.p};
+        ctx->VSSetConstantBuffers(1, 1, places); ctx->PSSetConstantBuffers(0, 1, bufs); ctx->PSSetConstantBuffers(2, 1, colours); ctx->PSSetShaderResources(0, 3, v); ctx->PSSetSamplers(0, 1, sm); ctx->DrawInstanced(4, all ? 1 : (UINT)only.size(), 0, 0);
         v[2] = nullptr; ctx->PSSetShaderResources(2, 1, v + 2);
     }
 
@@ -181,14 +186,15 @@ struct Renderer {
     // Brings the older of two buffers up to date: takes what the newer one has, and draws what changes now, which it returns.
     Rects frame(ID3D11Texture2D* old, ID3D11RenderTargetView* to, ID3D11Texture2D* newer, UINT w, UINT h, UINT n, double t) {
         before.swap(mask); if (n < 2) { mask.assign(mask.size(), 1); draw(to, w, h, (float)t); return {}; }
+        if (moving) { mark(n, t); auto some = join(mask, w, h); pass(glowTo, light, gw, gh, (float)t, nullptr, 0, some, w, h); pass(to, ps, w, h, (float)t, glow, 0, {}, w, h); mask.assign(mask.size(), 1); return {{0, 0, (LONG)w, (LONG)h}}; }       // every pixel changes, but not the costly ribbons
         mark(n, t); std::vector<BYTE> missed(mask.size()); for (size_t i = 0; i < missed.size(); i++) missed[i] = before[i] && !mask[i];
         for (auto& r : join(missed, w, h)) { D3D11_BOX b{(UINT)r.left, (UINT)r.top, 0, (UINT)r.right, (UINT)r.bottom, 1}; ctx->CopySubresourceRegion(old, 0, r.left, r.top, 0, newer, 0, &b); }
         Rects now = join(mask, w, h); if (now.size() > MOST || now.empty()) { mask.assign(mask.size(), 1); now = {{0, 0, (LONG)w, (LONG)h}}; } draw(to, w, h, (float)t, now); return now;
     }
 };
 
-static void shot(float t, const wchar_t* path, UINT W, UINT H) {
-    Renderer r; r.init();
+static void shot(float t, const wchar_t* path, UINT W, UINT H, const Tint& hue = {}, double phase = 0) {
+    Renderer r; r.init(); r.dye(hue, phase);
     D3D11_TEXTURE2D_DESC d{W, H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
     Com<ID3D11Texture2D> tx, cpu; ok(r.dev->CreateTexture2D(&d, nullptr, &tx)); Com<ID3D11RenderTargetView> rt; ok(r.dev->CreateRenderTargetView(tx, nullptr, &rt));
     r.draw(rt, W, H, t);
@@ -200,9 +206,11 @@ static void shot(float t, const wchar_t* path, UINT W, UINT H) {
     Com<IWICBitmapFrameEncode> f; ok(e->CreateNewFrame(&f, nullptr)); ok(f->Initialize(nullptr)); ok(f->WriteSource(bmp, nullptr)); ok(f->Commit()); ok(e->Commit());
 }
 
+bool saveStill(const std::wstring& path) { try { shot(START, path.c_str(), 2560, 1600, tint()); return true; } catch (Failed) { return false; } }
+
 // Draws n frames piece by piece, as on the screen, and compares each 10th with one drawn whole.
 static void steps(double t, int n) {
-    const UINT W = 2560, H = 1600; Renderer r; r.init(); LARGE_INTEGER hz, a, b; QueryPerformanceFrequency(&hz); QueryPerformanceCounter(&a); r.plan(W, H); QueryPerformanceCounter(&b); printf("plan %.0f ms\n", (b.QuadPart - a.QuadPart) * 1000. / hz.QuadPart);
+    const UINT W = 2560, H = 1600; Renderer r; r.init(); r.dye(tint(), .3); LARGE_INTEGER hz, a, b; QueryPerformanceFrequency(&hz); QueryPerformanceCounter(&a); r.plan(W, H); QueryPerformanceCounter(&b); printf("plan %.0f ms\n", (b.QuadPart - a.QuadPart) * 1000. / hz.QuadPart);
     D3D11_TEXTURE2D_DESC d{W, H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0}; Com<ID3D11Texture2D> two[2], screen, whole, cpu[2]; Com<ID3D11RenderTargetView> rt[2], wt;
     for (int i = 0; i < 2; i++) { ok(r.dev->CreateTexture2D(&d, nullptr, &two[i])); ok(r.dev->CreateRenderTargetView(two[i], nullptr, &rt[i])); } ok(r.dev->CreateTexture2D(&d, nullptr, &screen)); ok(r.dev->CreateTexture2D(&d, nullptr, &whole)); ok(r.dev->CreateRenderTargetView(whole, nullptr, &wt));
     d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; for (auto& c : cpu) ok(r.dev->CreateTexture2D(&d, nullptr, &c)); double area = 0, rects = 0; int worst = 0; double over = 0, seen = 0;
@@ -225,7 +233,7 @@ static void paint(HWND wnd, std::vector<RECT> at) {
     for (auto& r : at) { float f = fill(r); z = std::max(z, f); kx = std::max(kx, (r.right - r.left) / f); ky = std::max(ky, (r.bottom - r.top) / f); } const UINT w = (UINT)std::lround(kx * z), h = (UINT)std::lround(ky * z);
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     LARGE_INTEGER hz, last, now; QueryPerformanceFrequency(&hz);
-    static double t = START;                     // carries on after a restart
+    static double t = START, phase = 0;          // carries on after a restart
     while (!stop) {
         try {
             Renderer r; r.init();
@@ -247,12 +255,13 @@ static void paint(HWND wnd, std::vector<RECT> at) {
             ok(target->SetRoot(visual)); ok(dc->Commit());
             Com<ID3D11Texture2D> buf[2]; for (int i = 0; i < 2; i++) ok(sc->GetBuffer(i, IID_ID3D11Texture2D, (void**)&buf[i]));       // the one to draw in and the one on the screen: they change places by themselves
             Com<ID3D11RenderTargetView> rt; ok(r.dev->CreateRenderTargetView(buf[0], nullptr, &rt)); r.plan(w, h);
-            QueryPerformanceCounter(&last); UINT n = 0;
+            QueryPerformanceCounter(&last); UINT n = 0; Tint hue; int seen = 0;
             while (!stop) {
                 if (t > 30000 || (resting && t > 7200)) { t = START; n = 0; }     // keeps the shader's sums exact; best done unseen
+                if (int v = tintVersion; v != seen) { seen = v; hue = tint(); r.dye(hue, phase); n = 0; }      // all of it anew
                 if (resting && n > 1) { Sleep(120); QueryPerformanceCounter(&last); continue; }
                 QueryPerformanceCounter(&now); double dt = (now.QuadPart - last.QuadPart) / (double)hz.QuadPart; last = now;
-                t += std::min(dt, .1);
+                t += std::min(dt, .1); if (r.moving) { phase = std::fmod(phase + std::min(dt, .1) / tintPeriod(hue), 1.); r.dye(hue, phase); }
                 auto only = r.frame(buf[0], rt, buf[1], w, h, n++, t); if (n > 4'000'000'000u) n = 4;
                 r.ctx->Flush(); beat(saving ? 24 : 36);
                 DXGI_PRESENT_PARAMETERS p{(UINT)only.size(), only.data(), nullptr, nullptr};
@@ -343,9 +352,10 @@ static void tend() {
 int main() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     wchar_t me[MAX_PATH]; GetModuleFileNameW(nullptr, me, MAX_PATH); folder = me; folder.resize(folder.find_last_of(L'\\') + 1);
-    int n; wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
+    tintLoad(); int n; wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
     (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if ((n == 4 || n == 6) && !wcscmp(a[1], L"--shot")) { try { shot((float)_wtof(a[2]), a[3], n == 6 ? _wtoi(a[4]) : 2560, n == 6 ? _wtoi(a[5]) : 1600); return 0; } catch (Failed f) { fprintf(stderr, "error %08lx\n", (unsigned long)f.hr); return 1; } }
+    if ((n == 3 || n == 5) && !wcscmp(a[1], L"--still")) { try { shot(n == 5 ? (float)_wtof(a[3]) : START, a[2], 2560, 1600, tint(), n == 5 ? _wtof(a[4]) : 0); return 0; } catch (Failed f) { return 1; } }
     if (n == 3 && !wcscmp(a[1], L"--seek")) return seek(_wtof(a[2]));
     if (n == 10 && !wcscmp(a[1], L"--live")) { liveShot(a[2], a[3], (float)_wtof(a[4]), (float)_wtof(a[5]), (float)_wtof(a[6]), (float)_wtof(a[7]), _wtoi(a[8]), _wtoi(a[9])); return 0; }
     if (n == 7 && !wcscmp(a[1], L"--rings")) { ringsShot(a[2], (float)_wtof(a[3]), (float)_wtof(a[4]), (float)_wtof(a[5]), (float)_wtof(a[6])); return 0; }
