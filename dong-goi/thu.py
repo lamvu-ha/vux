@@ -49,11 +49,13 @@ try:
     g = M + r'\Rainmeter\Skins\MacWidgets\@Resources\Glass\glass.png'; os.path.exists(g) and shutil.copy(g, OUT + '\\g-glass.png')
     before2 = [p[0] for p in ours()]; ini = M + r'\Rainmeter\Rainmeter.ini'; open(M + r'\Rainmeter\Skins\MacWidgets\@Resources\Wave\tien-ich.txt', 'w').write('')
     mau = M + r'\Rainmeter\Skins\MacWidgets\@Resources\Wave\mau.txt'; open(mau, 'w').write('1 0.5\n2f86ff\n')
+    tat = T + r'\Roaming\Muelle\dock-tat'; open(tat, 'w').close()
     hook = ctypes.WinDLL(T + r'\Local\Programs\Muelle\muelle_hook.dll') if os.environ.get('GIU') else None
     # as an earlier version left it: the dock on one screen only, which reinstalling changes once
     conf = T + r'\Roaming\Muelle\config.json'; c = json.load(open(conf, encoding='utf-8')); c['dockAllDisplays'] = False; json.dump(c, open(conf, 'w', encoding='utf-8'), ensure_ascii=False)
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\MacUI', 0, winreg.KEY_SET_VALUE) as h: winreg.DeleteValue(h, 'MoiManHinh')
     r = subprocess.run([os.path.join(HERE, 'ra', name), '--thu', '--im-lang'], env=env, timeout=60); time.sleep(5); print('mau con', open(mau).read().split()); print('cai de len: ma', r.returncode, 'so chuong trinh', len(ours()), 'tien-ich con', os.path.exists(M + r'\Rainmeter\Skins\MacWidgets\@Resources\Wave\tien-ich.txt')); c2 = json.load(open(conf, encoding='utf-8')); print('dock moi man hinh', c2['dockAllDisplays'], 'con lai nhu cu', {**c2, 'dockAllDisplays': 0} == {**c, 'dockAllDisplays': 0})
+    print('dock van tat sau khi cai de', os.path.exists(tat))
     if len(sys.argv) > 2:
         task = "(Get-ScheduledTask 'Muelle*').Actions.Execute"; ps = lambda: subprocess.run(['powershell', '-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + task], capture_output=True, creationflags=HID).stdout.decode('utf-8').strip()
         d = T + r'\Local\Programs\Muelle\muelle.exe'; a = ps()
@@ -63,7 +65,7 @@ try:
     for _ in range(40):
         time.sleep(.5)
         if not os.path.exists(M) and reg(r'Software\MacUI', 'Installed') is None: break
-    print('go: con thu muc', os.path.exists(M), os.path.exists(T + r'\Local\Programs\Muelle'), 'dang chay', ours(), 'tra lai dung', look() == before, 'muc go', reg(r'Software\Microsoft\Windows\CurrentVersion\Uninstall\MacUI', 'DisplayName'))
+    print('go: con dau tat dock', os.path.exists(tat)); print('go: con thu muc', os.path.exists(M), os.path.exists(T + r'\Local\Programs\Muelle'), 'dang chay', ours(), 'tra lai dung', look() == before, 'muc go', reg(r'Software\Microsoft\Windows\CurrentVersion\Uninstall\MacUI', 'DisplayName'))
 finally:
     for p in ours(): subprocess.run(['taskkill', '/F', '/PID', p[0]], capture_output=True, creationflags=HID)
     if look() != before: print('KHAC', look(), before)

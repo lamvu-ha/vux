@@ -181,6 +181,17 @@ pub fn give_back() -> bool {
     })
 }
 
+/// Gives the taskbar back for good while the dock goes on without it: from
+/// here on its auto-hide is the user's to change, so what it was before is
+/// forgotten.
+pub fn release() -> bool {
+    let released = give_back();
+    if released {
+        ORIGINAL.store(0, Ordering::Relaxed);
+    }
+    released
+}
+
 fn read_original(file: &Path) -> io::Result<Option<bool>> {
     match fs::read_to_string(file) {
         Ok(value) => match value.trim() {

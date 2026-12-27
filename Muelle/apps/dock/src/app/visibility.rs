@@ -387,7 +387,10 @@ impl App {
         }
         self.dock_display = remembered
             .filter(|_| self.config.hides_automatically() || self.config.dock_monitor.is_some());
-        let screens = if self.config.hides_automatically() && !self.config.dock_all_displays {
+        let screens = if crate::dock_switch::off() {
+            // Nothing to bring out: the edge is the taskbar's.
+            Vec::new()
+        } else if self.config.hides_automatically() && !self.config.dock_all_displays {
             monitors
                 .into_iter()
                 .filter(|screen| {
@@ -431,7 +434,10 @@ impl App {
     pub(super) fn edge_changed(&mut self) -> Result<()> {
         // Explorer can recreate a secondary taskbar while the dock is running.
         // Check on monitor entry so it is transparent before the edge dwell.
-        if self.config.hides_automatically() && taskbar::needs_visibility_repair() {
+        if !crate::dock_switch::off()
+            && self.config.hides_automatically()
+            && taskbar::needs_visibility_repair()
+        {
             self.repair_taskbar()?;
         }
         let (target, wait) = edge_watch::pending();
@@ -501,7 +507,9 @@ impl App {
         }
         let mouse_down = mouse_down();
         // Why the dock stays away, if it does.
-        let refused = if self.config.dock_monitor.is_some() && self.dock_display != Some(screen) {
+        let refused = if crate::dock_switch::off() {
+            Some("dock apagado")
+        } else if self.config.dock_monitor.is_some() && self.dock_display != Some(screen) {
             Some("pantalla no seleccionada")
         } else if !self.config.hides_automatically() {
             Some("no se oculta")
@@ -735,13 +743,16 @@ impl App {
             bar_fullscreen || tracker::display_is_fullscreen(monitor.screen);
         self.sync_desktop_corner_state(monitor, !bar_display_fullscreen);
         let mut mirror_fullscreen = self.update_dock_mirrors_fullscreen()?;
-        let fullscreen = self.dock_monitor().map_or(bar_fullscreen, |dock| {
-            if dock.screen == monitor.screen {
-                bar_fullscreen
-            } else {
-                tracker::foreground_is_fullscreen(dock.screen)
-            }
-        });
+        // Turned off, the Dock stays away as it does from a full-screen app.
+        let off = crate::dock_switch::off();
+        let fullscreen = off
+            || self.dock_monitor().map_or(bar_fullscreen, |dock| {
+                if dock.screen == monitor.screen {
+                    bar_fullscreen
+                } else {
+                    tracker::foreground_is_fullscreen(dock.screen)
+                }
+            });
         if let Some(bar) = &mut self.menubar {
             // A lone bar has no other display's bar to tell it from.
             let followed = self
@@ -796,7 +807,7 @@ impl App {
         // closes or switches desktops. Poll only while our UI is hidden.
         // SAFETY: `self.input` is a live window on this UI thread.
         unsafe {
-            if fullscreen
+            if (fullscreen && !off)
                 || (bar_display_fullscreen && self.desktop_corner.is_some())
                 || ((bar_display_fullscreen || mirror_fullscreen) && self.menubar.is_some())
             {
@@ -849,7 +860,16 @@ impl App {
                 stage.scene.set_shimmer_visible(self.dock_on_screen())?;
             }
         }
-        if !fullscreen
+        if off {
+            // No change of `fullscreen` tells of the lock screen then, and the
+            // menu bar still has to sample the desktop again after it.
+            if tracker::foreground_is_lock_screen() {
+                self.behind_lock_screen = true;
+            } else if std::mem::take(&mut self.behind_lock_screen) {
+                super::events::queue_backdrop_recovery(self.input);
+            }
+        }
+        if (!fullscreen || off)
             && (!bar_display_fullscreen || self.desktop_corner.is_none())
             && (!bar_fullscreen || self.menubar.is_none())
         {
@@ -890,7 +910,12 @@ impl App {
             }
         }
         if let Some(corner) = &mut self.desktop_corner
-            && let Err(error) = corner.sync(monitor.screen, monitor.scale, visible)
+            // The taskbar has its own.
+            && let Err(error) = corner.sync(
+                monitor.screen,
+                monitor.scale,
+                visible && !crate::dock_switch::off(),
+            )
         {
             muelle_shell::log::line(&format!("esquina mostrar escritorio: {error:#}"));
         }

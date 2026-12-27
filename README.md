@@ -7,6 +7,8 @@
 - **Mission Control** thay cho Task View (Win+Tab) và **hàng ứng dụng có hình cửa sổ** thay cho Alt+Tab.
 - **Widget kính lỏng** cùng màu với thanh trên, tự đổi theo chế độ sáng/tối của Windows: đồng hồ, thời tiết, lịch, âm lượng, độ sáng, nhạc đang phát, CPU, RAM, ổ đĩa, và GPU, NPU, Wi‑Fi nếu máy có.
 - **Thêm tiện ích** bằng chuột phải trên widget: ảnh, ghi chú, việc cần làm, giờ thế giới, đếm ngược và nhiều loại khác.
+- **TOEIC mỗi ngày**: widget ôn TOEIC Nói và Viết với từ mới, bài nói có thu âm, bài viết, 30 bài hằng ngày và 4 đề thi thử theo cấu trúc và thời gian của đề thật. Đề tự soạn, máy không tự chấm điểm.
+- **Bật/tắt dock**: tắt dock để dùng lại thanh taskbar của Windows, các phần khác vẫn chạy.
 - **Hình nền có sóng ánh sáng**, đổi màu như đèn bàn phím: chọn hoặc phối tối đa 8 màu, đứng yên, chảy, đổi dần hoặc thở. Tự nghỉ khi bị ứng dụng che kín.
 - **Nhiều màn hình**: dock, hình nền sóng và widget có trên mọi màn hình; các bảng mở ở màn hình có con trỏ chuột.
 
@@ -36,7 +38,7 @@ bash build/build-dock.sh             # dock: build/target/release/muelle.exe
 bash wallpaper/wave/build.sh         # wallpaper/wave/wave.exe
 ```
 
-Để dùng widget, chép `MacWidgets` vào `Documents\Rainmeter\Skins`, chép `wave.exe`, `wave.hlsl`, `back.png`, `front.png` vào `MacWidgets\@Resources\Wave`, và đổi `#@#Python\pythonw.exe` trong `Panel\Panel.ini` thành đường dẫn `pythonw.exe` của máy bạn.
+Để dùng widget, chép `MacWidgets` vào `Documents\Rainmeter\Skins`, chép `wave.exe`, `wave.hlsl`, `back.png`, `front.png`, `bai-hoc.txt`, `de-thi.txt` và thư mục `Tranh` vào `MacWidgets\@Resources\Wave`, và đổi `#@#Python\pythonw.exe` trong `Panel\Panel.ini` thành đường dẫn `pythonw.exe` của máy bạn.
 
 `dong-goi/lam.sh` gói lại bộ đang cài trên máy thành một file `.exe`. Lệnh này cần bộ giao diện đã cài sẵn, bản dock từ `bash build/build-goi.sh build --release -p muelle -p muelle-hook`, và lấy biểu tượng từ một bản `muelle.exe` trong `backup/`; đường dẫn nằm đầu file `dong_goi.py`. Trong `Panel.ini` đã cài phải dùng đường dẫn `pythonw.exe` đầy đủ.
 
@@ -44,4 +46,4 @@ bash wallpaper/wave/build.sh         # wallpaper/wave/wave.exe
 
 ## Giấy phép
 
-`Muelle/` giữ giấy phép MIT của tác giả gốc (`Muelle/LICENSE`). Rainmeter (GPL 2), Python, NumPy và Pillow có giấy phép riêng và không nằm trong kho. Đây không phải sản phẩm của Apple.
+`Muelle/` giữ giấy phép MIT của tác giả gốc (`Muelle/LICENSE`). Rainmeter (GPL 2), Python, NumPy và Pillow có giấy phép riêng và không nằm trong kho. Ảnh trong `wallpaper/wave/Tranh/` thuộc phạm vi công cộng hoặc CC0, nguồn từng tấm ở `nguon.txt`. Đây không phải sản phẩm của Apple. TOEIC là nhãn hiệu của ETS; dự án này không liên quan đến ETS.

@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    App, CMD_ADD_FOLDER, CMD_ADD_SEPARATOR, CMD_CLOSE_WINDOW, CMD_EMPTY_BIN, CMD_END_TASK,
+    App, CMD_ADD_FOLDER, CMD_ADD_SEPARATOR, CMD_CLOSE_WINDOW, CMD_DOCK_OFF, CMD_EMPTY_BIN, CMD_END_TASK,
     CMD_FOLDER_SORT_ADDED, CMD_FOLDER_SORT_KIND, CMD_FOLDER_SORT_MODIFIED, CMD_FOLDER_SORT_NAME,
     CMD_FOLDER_VIEW_FAN, CMD_FOLDER_VIEW_GRID, CMD_FOLDER_VIEW_LIST, CMD_FORGET_RECENT,
     CMD_HIDE_FIXED, CMD_ICON_COLOR, CMD_JUMP, CMD_OPEN, CMD_PINNED_FOLDER_REMOVE, CMD_QUIT_APP,
@@ -542,6 +542,7 @@ impl App {
                 };
                 let items = vec![
                     MenuItem::action(CMD_TOGGLE_HIDING, hiding),
+                    MenuItem::action(CMD_DOCK_OFF, crate::dock_switch::label()),
                     MenuItem::Separator,
                     MenuItem::action(CMD_TASK_MANAGER, text().task_manager),
                     MenuItem::action(CMD_WINDOWS_SETTINGS, text().windows_settings),
@@ -811,6 +812,10 @@ impl App {
             return match command {
                 CMD_QUIT_DOCK => Ok(Some(Outside::QuitDock)),
                 CMD_TOGGLE_HIDING => self.toggle_hiding().map(|()| None),
+                CMD_DOCK_OFF => {
+                    crate::dock_switch::toggle()?;
+                    self.dock_switched().map(|()| None)
+                }
                 CMD_TASK_MANAGER => Ok(Some(Outside::Open("taskmgr.exe".into()))),
                 CMD_WINDOWS_SETTINGS => Ok(Some(Outside::Open("ms-settings:".into()))),
                 CMD_ADD_FOLDER => Ok(Some(Outside::PickPinnedFolder)),

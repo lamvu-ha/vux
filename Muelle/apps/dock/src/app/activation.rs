@@ -411,6 +411,11 @@ impl App {
         self.thumbnails.sync(&shown);
     }
 
+    /// Whether windows minimize into the Dock: not with the Dock off.
+    fn genie(&self) -> bool {
+        self.config.genie && !crate::dock_switch::off()
+    }
+
     /// Turns off the system's transitions for every tracked window. Windows
     /// starts its own minimize animation before the dock hears about the
     /// minimize, and it cannot be cancelled afterwards, so it has to be off in
@@ -419,7 +424,7 @@ impl App {
     /// `DWMWA_TRANSITIONS_FORCEDISABLED` back to `FALSE` during frame or state
     /// changes (issue #253).
     pub(super) fn calm_windows(&mut self) {
-        if !self.config.genie || !animations_enabled() {
+        if !self.genie() || !animations_enabled() {
             stand_in::release();
             crate::minimize_hook::set_enabled(false);
             return;
@@ -448,7 +453,7 @@ impl App {
     /// front armed in it, so a minimize shows its stand-in within a refresh
     /// (#249). Not while an app is full screen there, where nothing flies.
     pub(super) fn ready_stand_in(&mut self) -> Result<()> {
-        if !self.config.genie || !animations_enabled() {
+        if !self.genie() || !animations_enabled() {
             stand_in::release();
             return Ok(());
         }
@@ -474,7 +479,7 @@ impl App {
     /// gains focus or before a genie restore flight hands back to the real
     /// window, issue #253).
     pub(super) fn calm_window(&mut self, hwnd: isize) {
-        if !self.config.genie
+        if !self.genie()
             || !animations_enabled()
             || !self.windows.iter().any(|window| window.hwnd == hwnd)
         {
@@ -514,7 +519,7 @@ impl App {
     /// restore. `false` if the genie does not apply and the caller must
     /// restore it directly.
     pub(super) fn start_restore_flight(&mut self, windows: &[isize]) -> bool {
-        if !self.config.genie
+        if !self.genie()
             || !animations_enabled()
             || self.flights.iter().any(|flight| !flight.is_settling())
         {
@@ -612,7 +617,7 @@ impl App {
         // One genie at a time: minimizing everything at once (Win+D) would
         // otherwise take a screen snapshot per window.
         if windows.is_empty()
-            || !self.config.genie
+            || !self.genie()
             || !animations_enabled()
             || self.flights.iter().any(|flight| !flight.is_settling())
         {

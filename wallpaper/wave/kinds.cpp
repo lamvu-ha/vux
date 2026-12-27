@@ -217,6 +217,7 @@ static void openClock(Widget&, float, float) { launch(L"ms-clock:"); }
 
 const Kind appKind{L"app", L"Ứng dụng", L"", L"", 70, 70, 0, app, openApp, nullptr, nullptr, nullptr};
 const std::vector<Kind> kinds{
+    learnKind,
     {L"photo", L"Ảnh", L"Ảnh bạn chọn, bấm để đổi", L"hinh anh photo", 172, 172, 0, photo, nextPhoto, choosePhotos, L"Chọn ảnh", choosePhotos},
     {L"battery", L"Pin", L"Phần trăm và thời gian còn lại", L"battery sac dien", 172, 172, 20, battery, openBattery, nullptr, nullptr, nullptr},
     {L"forecast", L"Dự báo thời tiết", L"Sáu ngày tới", L"weather mua nang", 360, 172, 600, forecast, nullptr, nullptr, nullptr, nullptr},

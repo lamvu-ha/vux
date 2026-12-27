@@ -333,6 +333,8 @@ const WINDOW_TITLE_CHARS: usize = 40;
 const BADGE_CORNER: f32 = crate::scene::BADGE_SIZE * crate::scene::BADGE_INSIDE;
 const CMD_CLOSE_WINDOW: u32 = 8;
 const CMD_SETTINGS: u32 = 9;
+/// Windows' taskbar in place of the Dock. Far from every other number.
+const CMD_DOCK_OFF: u32 = 9_001;
 
 /// Context menu commands. Window commands start at `CMD_WINDOW`.
 const CMD_OPEN: u32 = 1;
@@ -382,6 +384,8 @@ const MENU_TITLE_CHARS: usize = 60;
 
 static SHELL_HOOK: OnceLock<u32> = OnceLock::new();
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
+/// Sent by the companion after it turned the Dock on or off.
+static DOCK_SWITCHED: OnceLock<u32> = OnceLock::new();
 /// Broadcast by the settings app after it saves the configuration.
 static CONFIG_CHANGED: OnceLock<u32> = OnceLock::new();
 /// Dock visual window, used to close it from the Ctrl+C handler running on

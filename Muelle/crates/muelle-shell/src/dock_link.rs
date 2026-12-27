@@ -14,6 +14,9 @@ use windows::{
 pub const DOCK_WINDOW_CLASS: PCWSTR = w!("MuelleWindow");
 /// Name of the registered window message meaning "the configuration file changed".
 pub const CONFIG_CHANGED: PCWSTR = w!("Muelle.ConfigChanged");
+/// Name of the registered window message meaning "the Dock was turned on or
+/// off" (`dock-tat` beside the configuration).
+pub const DOCK_SWITCHED: PCWSTR = w!("MacUI.DockSwitched");
 /// A direct selection in Settings requests a finite preview after reloading.
 pub const PREVIEW_MASCOT: usize = 1;
 /// `true` if a dock is running in this session.
@@ -21,6 +24,17 @@ pub const PREVIEW_MASCOT: usize = 1;
 pub fn is_running() -> bool {
     // SAFETY: Read-only window lookup.
     unsafe { FindWindowW(DOCK_WINDOW_CLASS, None).is_ok() }
+}
+
+/// Tells the running dock that it was turned on or off.
+pub fn notify_dock_switched() {
+    // SAFETY: Looks up a window and posts a message without associated data.
+    unsafe {
+        if let Ok(dock) = FindWindowW(DOCK_WINDOW_CLASS, None) {
+            let message = RegisterWindowMessageW(DOCK_SWITCHED);
+            let _ = PostMessageW(Some(dock), message, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 /// Tells the dock, if it is running, to reload its configuration. A window

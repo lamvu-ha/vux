@@ -21,6 +21,7 @@ mod cards;
 mod claude;
 mod clock;
 mod desktop_corner;
+mod dock_switch;
 mod drop;
 mod edge_watch;
 mod flight;

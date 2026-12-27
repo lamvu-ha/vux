@@ -38,7 +38,7 @@ old = PY + r'\pythonw.exe'; panel = u16(SKIN + r'\Panel\Panel.ini'); assert pane
 add(S + 'Panel/Panel.ini', to16(panel.replace(old, r'#@#Python\pythonw.exe'))); add(S + 'Clock/Clock.ini', to16(u16(SKIN + r'\Clock\Clock.ini').split('IfTrueAction=[!SetWindowPosition')[0] + 'IfTrueAction=[]\n' + u16(SKIN + r'\Clock\Clock.ini').split('IfTrueAction=[!SetWindowPosition')[1].split('\n', 1)[1]))
 put(S + 'Panel/Music.lua', SKIN + r'\Panel\Music.lua'); put(S + 'Panel/Calendar.lua', SKIN + r'\Panel\Calendar.lua')
 tree(R + 'Glass', SKIN + r'\@Resources\Glass', lambda r: r in ('art.py', 'days.json', 'state.json', 'glass.png', 'glass-music.png') or r.endswith('.tmp'))
-put(R + 'zguard.py', os.path.join(HERE, 'zguard.py')); put(R + 'Wave/wave.exe', WAVE + r'\wave.exe'); put(R + 'Wave/wave.hlsl', WAVE + r'\wave.hlsl')
+put(R + 'zguard.py', os.path.join(HERE, 'zguard.py')); put(R + 'Wave/wave.exe', WAVE + r'\wave.exe'); put(R + 'Wave/wave.hlsl', WAVE + r'\wave.hlsl'); put(R + 'Wave/bai-hoc.txt', WAVE + r'\bai-hoc.txt'); put(R + 'Wave/de-thi.txt', WAVE + r'\de-thi.txt'); tree(R + 'Wave/Tranh', WAVE + r'\Tranh')
 
 # Python, only what glass.py and zguard.py use
 P = R + 'Python/'

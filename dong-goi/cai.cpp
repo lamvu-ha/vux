@@ -109,6 +109,7 @@ static void install(const std::vector<uint8_t>& a, bool test) {
         std::error_code e; if (fs::exists(config)) fs::copy_file(config, roaming / L"Muelle\\config-truoc-macui.json", fs::copy_options::overwrite_existing, e);
         put(KEY, L"Installed", (DWORD)1);
     }
+    if (std::error_code e; !again) fs::remove(roaming / L"Muelle\\dock-tat", e);        // a first install shows the dock; later ones keep the choice
     unpack(a, [&](const Str& n) -> fs::path {
         if (n == L"C/config.json") return again && fs::exists(config) ? fs::path() : config;        // the user's own settings stay
         fs::path to = n[0] == L'D' ? dock / n.substr(2) : root / n.substr(2); to.make_preferred(); return to == ini && keepIni ? fs::path() : to;
@@ -131,6 +132,7 @@ static void takeOff(bool test) {
     if (Str now = text(DESK, L"WallPaper"), mine = root.wstring(); !_wcsnicmp(now.c_str(), mine.c_str(), mine.size())) wall(text(KEY, L"Wallpaper"), text(KEY, L"WallpaperStyle"), text(KEY, L"TileWallpaper"));
     theme(number(KEY, L"Apps", 1), number(KEY, L"System", 1)); bool hadDock = number(KEY, L"HadDock", 0); std::error_code e;
     for (int i = 0; i < 20; i++) { fs::remove_all(root, e); if (!fs::exists(root)) break; Sleep(250); }
+    fs::remove(roaming / L"Muelle\\dock-tat", e);
     if (!hadDock) { for (auto n : {L"muelle.exe", L"muelle-settings.exe", L"muelle_hook.dll"}) { fs::path f = dock / n; for (int i = 0; i < 8 && !fs::remove(f, e) && fs::exists(f); i++) Sleep(200); if (fs::exists(f)) aside(f); } sweep(dock); fs::remove(dock, e); fs::remove(roaming / L"Muelle\\config.json", e); }
     else if (fs::path b = roaming / L"Muelle\\config-truoc-macui.json"; fs::exists(b)) fs::copy_file(b, roaming / L"Muelle\\config.json", fs::copy_options::overwrite_existing, e);
     RegDeleteTreeW(HKEY_CURRENT_USER, GONE); RegDeleteTreeW(HKEY_CURRENT_USER, KEY);

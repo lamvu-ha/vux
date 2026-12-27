@@ -52,6 +52,7 @@ const RESTART: u32 = 10;
 const SHUT_DOWN: u32 = 11;
 const LOCK: u32 = 12;
 const SIGN_OUT: u32 = 13;
+const DOCK_SWITCH: u32 = 14;
 const FIRST_APP: u32 = 100;
 /// Icon pixels asked for; the menu scales them to its rows.
 const ICON_PIXELS: u32 = 32;
@@ -227,6 +228,8 @@ fn main_items(front: Option<&str>, extra_actions: bool, user: &str) -> Vec<MenuI
         MenuItem::Separator,
         MenuItem::action(WINDOWS_SETTINGS, text.system_windows_settings),
         MenuItem::action(MUELLE_SETTINGS, text.system_muelle_settings),
+        // Here too: with the Dock off, its own menu is gone.
+        MenuItem::action(DOCK_SWITCH, crate::dock_switch::label()),
         MenuItem::Separator,
     ];
     if let Some(name) = front {
@@ -313,6 +316,10 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
                 point: anchor,
             });
         }
+        DOCK_SWITCH => match crate::dock_switch::toggle() {
+            Ok(()) => muelle_shell::dock_link::notify_dock_switched(),
+            Err(error) => muelle_shell::log::line(&format!("interruptor del dock: {error}")),
+        },
         TASK_MANAGER => return open("taskmgr.exe"),
         FORCE_FRONT => {
             let (name, target) = front_target.take()?;

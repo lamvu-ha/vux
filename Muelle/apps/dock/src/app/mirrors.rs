@@ -376,7 +376,7 @@ impl App {
             margin,
         );
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
-        let strip = if self.config.hides_automatically() {
+        let strip = if crate::dock_switch::off() || self.config.hides_automatically() {
             0
         } else {
             (dock.height + margin + px(key.window_gap as f32)) as i32
@@ -530,7 +530,7 @@ impl App {
         let mirror = &mut self.dock_mirrors[index];
         mirror.target.SetRoot(&stage.scene.root)?;
         mirror.stage = Some(stage);
-        mirror.fullscreen = tracker::foreground_is_fullscreen(screen);
+        mirror.fullscreen = crate::dock_switch::off() || tracker::foreground_is_fullscreen(screen);
         mirror.place_windows()?;
         mirror.render()?;
         if self.edge_free
@@ -598,6 +598,7 @@ impl App {
         for mirror in &mut self.dock_mirrors {
             let full = tracker::foreground_is_fullscreen(mirror.screen);
             any_full |= full;
+            let full = full || crate::dock_switch::off();
             if mirror.fullscreen != full {
                 mirror.fullscreen = full;
                 if full {

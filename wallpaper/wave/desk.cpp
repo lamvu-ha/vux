@@ -231,16 +231,18 @@ static bool stage(int mode) {
     }
     st.mode = mode; st.since = clockNow(); st.closing = 0; st.after = nullptr; st.hover = -1; st.dirty = true; ShowWindow(st.wnd, SW_SHOW); SetForegroundWindow(st.wnd); SetFocus(st.wnd); return true;
 }
-static void unstage() { auto f = st.after; HWND h = st.wnd; int s = st.session + 1; st = {}; st.session = s; if (h) DestroyWindow(h); if (f) f(); if (!st.wnd && g.d3) { g.dev->ClearResources(); if (auto t = g.d3.try_as<IDXGIDevice3>()) t->Trim(); } }
+static void unstage() { if (st.mode == 4) learnClose(); auto f = st.after; HWND h = st.wnd; int s = st.session + 1; st = {}; st.session = s; if (h) DestroyWindow(h); if (f) f(); if (!st.wnd && g.d3) { g.dev->ClearResources(); if (auto t = g.d3.try_as<IDXGIDevice3>()) t->Trim(); } }
 static void gallery(int tab) { if (!stage(2)) return; st.tab = tab; st.find.clear(); st.scroll = st.aim = 0; listApps(); listWalls(); arrange(); }
 static R hueBox; static void colours(int px, int py) { hueOpen(); float x = px / u, y = py / u; hueBox = {std::clamp(x, 12.f, SW - HUE_W - 12), std::clamp(y - 60, 40.f, 950 - HUE_H - 90), HUE_W, HUE_H}; stage(3); }
+void learnOpen(int tab) { if (st.wnd) return; On on(mouseScreen()); if (!learnStart(tab)) return; hueBox = {(SW - LEARN_W) / 2, (950 - LEARN_H) / 2 - 8, LEARN_W, LEARN_H}; if (!stage(4)) learnClose(); }
+void learnLeave() { if (st.mode == 4) dismiss(); }
 static void remove(Widget* w) { if (!alive(w)) return; w->leaving = true; w->left = clockNow(); keep(); }
 static void openMenu(int px, int py, Widget* w) {
     if (st.wnd) return;
     On on(screenAt({px, py})); px -= scr.left; py -= scr.top; auto show = [at = scr](int tab) { return [=] { On on(at); gallery(tab); }; };
     if (w && w->kind->choose) st.items.push_back({w->kind->choose, w->kind->start && w->data.find(L'\\') != Str::npos && w->kind->id[0] != L'p' ? L'\xE70F' : w->kind->id[0] == L'p' ? L'\xE8B9' : L'\xE72C', false, [w] { if (alive(w)) w->kind->chosen(*w); }});
     st.items.push_back({L"Thêm tiện ích", L'\xE710', false, show(0)}); if (editing) st.items.push_back({L"Xong", L'\xE73E', false, [] { editing = false; changed(nullptr); }}); else if (!list.empty()) st.items.push_back({L"Sắp xếp tiện ích", L'\xE7C2', false, [] { editing = true; changed(nullptr); }});
-    st.items.push_back({L"Đổi hình nền", L'\xE771', false, show(2)}); if (static const bool waves = GetFileAttributesW((folder + L"back.png").c_str()) != INVALID_FILE_ATTRIBUTES; waves) st.items.push_back({L"Đổi màu nền", L'\xE790', false, [at = scr, px, py] { On on(at); colours(px, py); }}); st.items.push_back({L"Cài đặt Windows", L'\xE713', false, [] { launch(L"ms-settings:personalization"); }}); if (w) st.items.push_back({L"Xóa tiện ích", L'\xE74D', true, [w] { remove(w); }});
+    st.items.push_back({L"Đổi hình nền", L'\xE771', false, show(2)}); if (static const bool waves = GetFileAttributesW((folder + L"back.png").c_str()) != INVALID_FILE_ATTRIBUTES; waves) st.items.push_back({L"Đổi màu nền", L'\xE790', false, [at = scr, px, py] { On on(at); colours(px, py); }}); if (dockThere()) st.items.push_back({dockOff() ? L"Dùng lại Dock macOS" : L"Dùng thanh Windows", dockOff() ? L'\xE75B' : L'\xE90E', false, [] { dockSwitch(); }}); st.items.push_back({L"Cài đặt Windows", L'\xE713', false, [] { launch(L"ms-settings:personalization"); }}); if (w) st.items.push_back({L"Xóa tiện ích", L'\xE74D', true, [w] { remove(w); }});
     auto items = st.items; float x = px / u, y = py / u, h = 16 + 46.f * items.size(), ww = 242; st.menu = {x + ww > SW - 10 ? std::max(10.f, x - ww) : x, y + h > 940 ? std::max(40.f, y - h) : y, ww, h}; if (!stage(1)) st.items.clear();
 }
 void glassOver(R b, float r, Col tint, float a, ID2D1Bitmap1* back) {
@@ -258,7 +260,10 @@ static bool drawStage() {
     if (st.closing && out >= 1) { unstage(); return false; }
     if (st.mode == 2) for (auto& c : st.cards) if (c.what == 0 && !st.samples[c.i]) { g.dc->BeginDraw(); sample(c.i); check_hresult(g.dc->EndDraw()); }
     st.on->begin(); { At a(D2D1::Matrix3x2F::Scale(u, u));
-        if (st.mode == 3) {
+        if (st.mode == 4) {
+            float k = (.92f + .08f * in) * (1 - .04f * out), a = in * (1 - out); R b = hueBox; g.dc->FillRectangle({0, 0, SW, 951}, g.ink({0, 0, 0, .22f * a})); At z(D2D1::Matrix3x2F::Scale(k, k, {b.x + b.w / 2, b.y + b.h / 2})); shadow(b, 32, 1.1f * a); glassOver(b, 32, pale() ? rgb(0xffffff, .82f) : rgb(0x211d27, .80f), a, st.back.get());
+            At o(move(b.x, b.y)); if (a < 1) g.dc->PushLayer(D2D1::LayerParameters1({0, 0, b.w, b.h}, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), a), nullptr); learnDraw(); if (a < 1) g.dc->PopLayer();
+        } else if (st.mode == 3) {
             float k = (.8f + .2f * in) * (1 - .06f * out), a = in * (1 - out); R b = hueBox; At z(D2D1::Matrix3x2F::Scale(k, k, {b.x + 20, b.y + 60})); shadow(b, 28, 1.1f * a); glassOver(b, 28, pale() ? rgb(0xffffff, .84f) : rgb(0x211d27, .72f), a, st.back.get()); At o(move(b.x, b.y)); hueDraw(a);
         } else if (st.mode == 1) {
             float k = (.7f + .3f * in) * (1 - .06f * out), a = in * (1 - out); R b = st.menu; At z(D2D1::Matrix3x2F::Scale(k, k, {b.x + 20, b.y + 10})); shadow(b, 26, 1.1f * a); glassOver(b, 26, pale() ? rgb(0xffffff, .72f) : rgb(0x2a1f30, .46f), a, st.back.get());
@@ -283,7 +288,7 @@ static bool drawStage() {
         } }
     st.on->end(); st.dirty = false; return busy;
 }
-static int under(float x, float y) { if (st.mode == 3) return -1; if (st.mode == 1) { if (!st.menu.has(x, y)) return -1; int i = (int)std::floor((y - st.menu.y - 8) / 46); return i >= 0 && i < (int)st.items.size() ? i : -1; } float top = SHEET_Y + VIEW; if (y < top) return -1; for (size_t i = 0; i < st.cards.size(); i++) { R r = st.cards[i].r; r.y += top + 8 - st.scroll; r.h += 22; if (r.has(x, y)) return (int)i; } return -1; }
+static int under(float x, float y) { if (st.mode >= 3) return -1; if (st.mode == 1) { if (!st.menu.has(x, y)) return -1; int i = (int)std::floor((y - st.menu.y - 8) / 46); return i >= 0 && i < (int)st.items.size() ? i : -1; } float top = SHEET_Y + VIEW; if (y < top) return -1; for (size_t i = 0; i < st.cards.size(); i++) { R r = st.cards[i].r; r.y += top + 8 - st.scroll; r.h += 22; if (r.has(x, y)) return (int)i; } return -1; }
 static LRESULT CALLBACK stageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     On on(st.scr); float x = GET_X_LPARAM(l) / u, y = GET_Y_LPARAM(l) / u; if (h != st.wnd) return DefWindowProcW(h, m, w, l);
     if (st.mode == 3 && !st.closing) {
@@ -291,8 +296,17 @@ static LRESULT CALLBACK stageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (m == WM_LBUTTONDOWN) { if (!in) { dismiss(); return 0; } SetCapture(h); } if (m == WM_LBUTTONUP) { ReleaseCapture(); st.deep = false; } if (m == WM_RBUTTONUP && !in) { dismiss(); return 0; }
         if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_RBUTTONUP) { if (hueMouse(m, a, b)) st.dirty = true; st.hover = hueHover(); return 0; } if (m == WM_CHAR && w != 27) { hueKey((wchar_t)w); st.dirty = true; return 0; }
     }
+    if (st.mode == 4 && !st.closing) {
+        float a = x - hueBox.x, b = y - hueBox.y; bool in = hueBox.has(x, y);
+        switch (m) {
+        case WM_LBUTTONDOWN: if (!in) { if (!learnHeld()) dismiss(); return 0; } SetCapture(h); [[fallthrough]]; case WM_MOUSEMOVE: if (learnMouse(m, a, b)) st.dirty = true; st.hover = learnHover(); return 0;
+        case WM_LBUTTONUP: ReleaseCapture(); st.deep = false; if (learnMouse(m, a, b)) st.dirty = true; return 0; case WM_RBUTTONUP: if (!in && !learnHeld()) dismiss(); return 0;
+        case WM_MOUSEWHEEL: { POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(h, &p); if (learnWheel(p.x / u - hueBox.x, p.y / u - hueBox.y, GET_WHEEL_DELTA_WPARAM(w) * .5f)) st.dirty = true; return 0; }
+        case WM_KEYDOWN: if (w != VK_ESCAPE) { if (learnKey(w)) st.dirty = true; return 0; } break; case WM_CHAR: if (w != 27 && learnChar((wchar_t)w)) st.dirty = true; return 0;
+        }
+    }
     switch (m) {
-    case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, (LPCWSTR)(st.hover >= 0 ? IDC_HAND : IDC_ARROW))); return TRUE;
+    case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, (LPCWSTR)(st.hover >= 0 ? IDC_HAND : st.mode == 4 && st.hover == -2 ? IDC_IBEAM : IDC_ARROW))); return TRUE;
     case WM_MOUSEMOVE: { int i = under(x, y); if (i != st.hover) { st.hover = i; st.dirty = true; } return 0; }
     case WM_LBUTTONDOWN: st.deep = true; return 0;
     case WM_RBUTTONUP: case WM_LBUTTONUP: {
@@ -334,7 +348,7 @@ static void barDraw() { barOn->begin(); { At a(D2D1::Matrix3x2F::Scale(u, u)); A
 static LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE; if (m == WM_SETCURSOR) { SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_HAND)); return TRUE; } if (m == WM_LBUTTONUP) { editing = false; changed(nullptr); return 0; } return DefWindowProcW(h, m, w, l); }
 void askMenu(int x, int y) { later([=] { openMenu(x, y, nullptr); }); }                        // from another thread of ours
 
-static LRESULT CALLBACK deskProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_APP + 1) { POINT p; GetCursorPos(&p); if (w == 1) openMenu(p.x, p.y, nullptr); if (On on(mouseScreen()); w == 2) gallery((int)std::clamp<LPARAM>(l, 0, 2)); return 0; } if (m == WM_APP + 4) { if (!st.wnd && g.d3) later([w] { missionToggle(w == 1); }); return 0; } if (m == WM_APP + 5) { missionLeave(); return 0; } if (m == PANEL) { if (!st.wnd && g.d3) later([w] { panelToggle(w == 1); }); return 0; } if (m == ROW) { if (g.d3) later([w, l] { rowKey((int)w, (HWND)l); }); return 0; } if (m == WM_APP + 3) { if (!st.wnd && !missionOpen()) card((int)w, GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0; } return DefWindowProcW(h, m, w, l); }
+static LRESULT CALLBACK deskProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_APP + 1) { POINT p; GetCursorPos(&p); if (w == 1) openMenu(p.x, p.y, nullptr); if (w == 3) learnOpen((int)l); if (On on(mouseScreen()); w == 2) gallery((int)std::clamp<LPARAM>(l, 0, 2)); return 0; } if (m == WM_APP + 4) { if (!st.wnd && g.d3) later([w] { missionToggle(w == 1); }); return 0; } if (m == WM_APP + 5) { missionLeave(); return 0; } if (m == PANEL) { if (!st.wnd && g.d3) later([w] { panelToggle(w == 1); }); return 0; } if (m == ROW) { if (g.d3) later([w, l] { rowKey((int)w, (HWND)l); }); return 0; } if (m == WM_APP + 3) { if (!st.wnd && !missionOpen()) card((int)w, GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0; } return DefWindowProcW(h, m, w, l); }
 static void readFrost(Str path) {
     job([path] {
         int w = GetSystemMetrics(SM_CXSCREEN) / 4, h = GetSystemMetrics(SM_CYSCREEN) / 4; Str p = path; if (p.empty() || GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) { wchar_t a[MAX_PATH]; ExpandEnvironmentStringsW(L"%APPDATA%\\Microsoft\\Windows\\Themes\\TranscodedWallpaper", a, MAX_PATH); p = a; }
@@ -378,6 +392,7 @@ void desk() {
                 g.comp->Commit(); for (size_t i = 0; i < list.size();) if (list[i]->leaving && t - list[i]->left > .2) { closeWidget(*list[i]); list.erase(list.begin() + i); } else i++;
             }
             busy |= cardFrame(t); busy |= missionFrame(t); busy |= rowFrame(); busy |= panelFrame();
+            if (st.wnd && st.mode == 4 && !st.closing && learnTick()) st.dirty = true;
             if (st.wnd && (st.dirty || st.closing || t - st.since < .5)) busy |= drawStage(); if (st.wnd && busy) st.dirty = true;
         } catch (...) { ready = false; cardLost(); missionLost(); rowLost(); panelLost(); if (st.wnd) unstage(); held = nullptr; for (auto& w : list) closeWidget(*w); barOn.reset(); if (bar) DestroyWindow(bar); bar = nullptr; Sleep(500); continue; }
         if (busy) DwmFlush(); else { ULONGLONG n = GetTickCount64() + (cardOpen() || missionOpen() || rowOpen() || panelOpen() ? 50 : rest ? 250 : 90); if (!rest) for (auto& w : list) n = std::min(n, w->next); ULONGLONG c = GetTickCount64(); MsgWaitForMultipleObjects(1, &bell, FALSE, n > c ? (DWORD)(n - c) : 1, QS_ALLINPUT); }

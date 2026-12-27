@@ -498,7 +498,9 @@ impl App {
     /// progress bars still need the calls.
     pub(super) fn sync_taskband(&mut self) {
         let window = HWND(MAIN_WINDOW.load(Ordering::Relaxed) as *mut _);
-        crate::overlays::start(window);
+        if !crate::dock_switch::off() {
+            crate::overlays::start(window);
+        }
         let need_watch =
             self.attention_enabled || (self.config.menu_bar && self.config.menu_bar_notifications);
         if need_watch {

@@ -60,7 +60,7 @@ use crate::{
 };
 
 use super::{
-    APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
+    APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DOCK_SWITCHED, DROP_WINDOW,
     FOREGROUND_HOOK, GUARD_READY_WAIT, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
     MAIN_WINDOW, MAX_SNAPSHOTS, MENU_BAR_START, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside,
     PINS_CHANGED, PreviewOrder, SHELL_HOOK, SHOW_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
@@ -281,6 +281,7 @@ pub fn run() -> Result<()> {
         muelle_shell::log::line("inicio: configuración y servicios de Windows");
         muelle_config::migrate_legacy_folder();
         let config = load_config();
+        crate::dock_switch::reload();
         strings::set_language(config.language);
         crate::appearance::set(config.appearance);
         crate::appearance::set_menu_bar(config.menu_bar_appearance);
@@ -310,7 +311,7 @@ pub fn run() -> Result<()> {
             taskbar_attempts: 0,
             taskbar_repaired: None,
             edge_free: false,
-            fullscreen: false,
+            fullscreen: crate::dock_switch::off(),
             behind_lock_screen: false,
             smart_hidden: false,
             peek_until: None,
@@ -408,6 +409,9 @@ pub fn run() -> Result<()> {
         let _ = TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         let _ = CONFIG_CHANGED.set(RegisterWindowMessageW(
             muelle_shell::dock_link::CONFIG_CHANGED,
+        ));
+        let _ = DOCK_SWITCHED.set(RegisterWindowMessageW(
+            muelle_shell::dock_link::DOCK_SWITCHED,
         ));
         MAIN_WINDOW.store(input.0 as isize, Ordering::Relaxed);
         super::tint::read_wallpaper();
@@ -642,7 +646,7 @@ impl App {
             return;
         }
         // Installing restarts the dock: not in the middle of a game.
-        if self.fullscreen {
+        if self.fullscreen && !crate::dock_switch::off() {
             // SAFETY: Our own timer.
             unsafe { SetTimer(Some(self.input), UPDATE_TIMER, millis(UPDATE_RETRY), None) };
             return;
@@ -758,12 +762,18 @@ impl App {
             return Ok(());
         }
         let window = self.input.0 as isize;
+        let off = crate::dock_switch::off();
         self.taskbar_attempts = self.taskbar_attempts.saturating_add(1);
         self.taskbar_worker = Some(thread::Builder::new().name("muelle-taskbar".into()).spawn(
             move || {
                 // Only with the guard watching, which gives the taskbar back
                 // if the dock dies. At sign-in it may still be starting.
-                let hidden = crate::guard::wait_ready(GUARD_READY_WAIT) && taskbar::take_over();
+                // With the Dock off it is given back instead.
+                let hidden = if off {
+                    taskbar::release()
+                } else {
+                    crate::guard::wait_ready(GUARD_READY_WAIT) && taskbar::take_over()
+                };
                 // SAFETY: Only a message with scalar data is sent to our UI.
                 unsafe {
                     let _ = PostMessageW(
@@ -778,6 +788,47 @@ impl App {
         Ok(())
     }
 
+    /// The Dock was turned off, or on again (see `dock_switch`): it goes from
+    /// every display and Windows' taskbar comes back, or the reverse. The menu
+    /// bar and the rest stay as they are.
+    pub(super) fn dock_switched(&mut self) -> Result<()> {
+        if !crate::dock_switch::reload() {
+            return Ok(());
+        }
+        let off = crate::dock_switch::off();
+        muelle_shell::log::line(if off {
+            "Dock apagado: vuelve la barra de Windows"
+        } else {
+            "Dock encendido de nuevo"
+        });
+        if off {
+            // Windows' own minimize animation, and its taskbar's progress
+            // bars and badges, come back with it.
+            self.flights.clear();
+            self.snapshots.clear();
+            self.restore_transitions();
+            crate::overlays::stop();
+        }
+        self.update_fullscreen()?;
+        // The strips the Docks reserve are part of their stages.
+        self.stage = None;
+        for mirror in &mut self.dock_mirrors {
+            mirror.stage = None;
+        }
+        self.taskbar_attempts = 0;
+        if self.taskbar_worker.is_some() {
+            self.taskbar_retry = true;
+        } else {
+            self.request_taskbar(false)?;
+        }
+        self.apply_edge_settings();
+        self.sync_taskband();
+        self.calm_windows();
+        self.refresh()?;
+        self.hide_if_unused()?;
+        self.render()
+    }
+
     /// A taskbar shows although the dock hides them all (issue #230): Explorer
     /// drew it again, or finished starting after the retries ran out, as on a
     /// slow Windows 10 sign-in. Hides it at once, with a new set of retries.
@@ -787,7 +838,7 @@ impl App {
         let recent = self.taskbar_repaired.is_some_and(|at| {
             now.duration_since(at) < Duration::from_millis(TASKBAR_DELAY_MS.into())
         });
-        if self.taskbar_worker.is_some() || recent {
+        if crate::dock_switch::off() || self.taskbar_worker.is_some() || recent {
             return Ok(());
         }
         self.taskbar_repaired = Some(now);
@@ -825,7 +876,9 @@ impl App {
         self.edge_free = true;
         // The taskbar may have had the focus while it showed, as Windows gives
         // it at sign-in: it is invisible now, so the focus leaves it (#48).
-        self.leave_hidden_taskbar()?;
+        if !crate::dock_switch::off() {
+            self.leave_hidden_taskbar()?;
+        }
         if rebuild {
             self.appbar = None;
             self.appbar = AppBar::register(self.input, APPBAR_CALLBACK);
