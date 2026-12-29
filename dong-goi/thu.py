@@ -61,11 +61,15 @@ try:
         d = T + r'\Local\Programs\Muelle\muelle.exe'; a = ps()
         subprocess.run([d, '--autostart', 'on'], env=env, creationflags=HID); b = ps(); subprocess.run([d, '--autostart', 'off'], env=env, creationflags=HID); c = ps()
         subprocess.run([LOCAL + r'\Programs\Muelle\muelle.exe', '--autostart', 'on'], creationflags=HID); print('tu chay: bat', b.endswith(d[-40:]), 'tat', repr(c), 'tra lai', ps() == a, a)
+    # the marking part under the packaged Python alone, on a trial answer, with this PC's own kit; then a made-up kit that must go with the set
+    W = M + r'\Rainmeter\Skins\MacWidgets\@Resources'; d = T + r'\Ngày 01'; os.makedirs(d, exist_ok=True); shutil.copy(os.path.join(HERE, '..', 'cham-diem', 'thu', 'mau0.wav'), d + r'\noi-1.wav'); t = time.time()
+    r = subprocess.run([W + r'\Python\pythonw.exe', W + r'\Wave\cham.py', d, 'noi'], env=dict(env, CHAM_KIT=LOCAL + r'\MacUI-cham'), timeout=200, creationflags=HID); print('cham: ma', r.returncode, round(time.time() - t), 's', open(d + r'\diem-noi.txt', encoding='utf-8').read()[:300] if os.path.exists(d + r'\diem-noi.txt') else 'KHONG CO DIEM', os.listdir(W + r'\Wave\VC'))
+    kit = T + r'\Local\MacUI-cham'; os.makedirs(kit + r'\may'); open(kit + r'\may\x', 'w').close()
     e2 = dict(env, TEMP=T, TMP=T); subprocess.run([M + r'\Go-MacUI.exe', '--thu', '--im-lang'], env=e2, timeout=60)
     for _ in range(40):
         time.sleep(.5)
         if not os.path.exists(M) and reg(r'Software\MacUI', 'Installed') is None: break
-    print('go: con dau tat dock', os.path.exists(tat)); print('go: con thu muc', os.path.exists(M), os.path.exists(T + r'\Local\Programs\Muelle'), 'dang chay', ours(), 'tra lai dung', look() == before, 'muc go', reg(r'Software\Microsoft\Windows\CurrentVersion\Uninstall\MacUI', 'DisplayName'))
+    print('go: con dau tat dock', os.path.exists(tat), 'con bo cham', os.path.exists(kit)); print('go: con thu muc', os.path.exists(M), os.path.exists(T + r'\Local\Programs\Muelle'), 'dang chay', ours(), 'tra lai dung', look() == before, 'muc go', reg(r'Software\Microsoft\Windows\CurrentVersion\Uninstall\MacUI', 'DisplayName'))
 finally:
     for p in ours(): subprocess.run(['taskkill', '/F', '/PID', p[0]], capture_output=True, creationflags=HID)
     if look() != before: print('KHAC', look(), before)

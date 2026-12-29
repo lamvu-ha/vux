@@ -39,6 +39,8 @@ add(S + 'Panel/Panel.ini', to16(panel.replace(old, r'#@#Python\pythonw.exe'))); 
 put(S + 'Panel/Music.lua', SKIN + r'\Panel\Music.lua'); put(S + 'Panel/Calendar.lua', SKIN + r'\Panel\Calendar.lua')
 tree(R + 'Glass', SKIN + r'\@Resources\Glass', lambda r: r in ('art.py', 'days.json', 'state.json', 'glass.png', 'glass-music.png') or r.endswith('.tmp'))
 put(R + 'zguard.py', os.path.join(HERE, 'zguard.py')); put(R + 'Wave/wave.exe', WAVE + r'\wave.exe'); put(R + 'Wave/wave.hlsl', WAVE + r'\wave.hlsl'); put(R + 'Wave/bai-hoc.txt', WAVE + r'\bai-hoc.txt'); put(R + 'Wave/de-thi.txt', WAVE + r'\de-thi.txt'); tree(R + 'Wave/Tranh', WAVE + r'\Tranh')
+put(R + 'Wave/cham.py', WAVE + r'\cham.py'); put(R + 'Wave/tai-nghe.npz', WAVE + r'\tai-nghe.npz')      # marks the answers; the model itself is fetched when asked for
+for f in ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'): put(R + 'Wave/VC/' + f, r'C:\Windows\System32' + '\\' + f)
 
 # Python, only what glass.py and zguard.py use
 P = R + 'Python/'
@@ -72,7 +74,15 @@ os.remove(tmp)
 
 # Licences of what is passed on
 L = 'M/Giay phep/'
-put(L + 'Muelle (MIT).txt', r'E:\MacUI\Muelle\LICENSE'); put(L + 'Python.txt', PY + r'\LICENSE.txt'); put(L + 'Rainmeter (GPL 2).txt', os.path.join(HERE, 'gpl2.txt'))
+put(L + 'Muelle (MIT).txt', r'E:\MacUI\Muelle\LICENSE'); put(L + 'Python.txt', PY + r'\LICENSE.txt'); add(L + 'TOEIC marking.txt', """The part that marks the TOEIC answers (Wave/cham.py) runs on this PC only and sends nothing.
+Wave/tai-nghe.npz was trained on speechocean762 (Zhang et al., 2021, https://www.openslr.org/101/), CC BY 4.0.
+Fetched only when asked for, from their own addresses:
+  llama.cpp, MIT, https://github.com/ggml-org/llama.cpp
+  Gemma 4 E4B, Google, Apache License 2.0, https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF
+  wav2vec 2.0 base, Meta, Apache License 2.0, https://huggingface.co/facebook/wav2vec2-base
+Wave/VC: Microsoft Visual C++ runtime, redistributed unchanged.
+TOEIC is a registered trademark of ETS. This is not an ETS product; its marks are estimates.
+""".encode()); put(L + 'Rainmeter (GPL 2).txt', os.path.join(HERE, 'gpl2.txt'))
 for n in ('numpy-2.5.5', 'pillow-13.0.0'):
     base = PY + '\\Lib\\site-packages\\' + n + '.dist-info'
     for d, _, fs in os.walk(base):

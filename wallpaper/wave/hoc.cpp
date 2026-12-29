@@ -204,8 +204,9 @@ struct Panel {
     int phase = 0; double until = 0; bool model = false, dirty = false; int second = -1;
     Pad pad; Str padFile; double writeEnd = 0; bool late = false, blink = false; float side = 0, sideMost = 0;
     int test = -1; bool said = true, running = false; Str dir; double left = 0; int turn = 0;       // a test: running, or done and looked through again; left: seconds kept while paused
-    Str last[8][2];
+    Str last[8][2]; bool mark = false, sum = false, fetching = false; double asked = 0;      // marks: shown for this answer, for the whole test; the kit being fetched; when marking was asked for
 } v;
+double marksSeen = 0; std::string marksRaw;
 const Col BLUE = rgb(0x0a7aff), GREEN = rgb(0x28a745), RED = rgb(0xff3b30); const float W = LEARN_W, H = LEARN_H;
 bool over(R r) { return r.has(v.mx, v.my); }
 void hit(R r, std::function<void()> f) { v.hits.push_back({r, std::move(f)}); }
@@ -237,11 +238,12 @@ void grade(bool knew) {
 }
 void keepText() { if (!v.pad.unsaved || v.padFile.empty()) return; Str t; SHCreateDirectoryExW(nullptr, v.padFile.substr(0, v.padFile.find_last_of(L'\\')).c_str(), nullptr); for (wchar_t c : v.pad.s) { if (c == L'\n') t += L'\r'; t += c; } if (writeAll(v.padFile, bytes(t))) v.pad.unsaved = false; else tell(L"Chưa lưu được bài viết vào Documents\\TOEIC."), v.pad.touched = clockNow() + 5; }
 void quiet() { v.turn++; if (v.phase == TALK) ++micTurn; v.phase = IDLE; hush(); }        // whatever was going on stops here
-void turn(int step) { keepText(); v.step = step; v.model = false; v.side = 0; if (writing()) { v.padFile = place(step); v.pad.open(wide(readAll(v.padFile))); } else { quiet(); v.padFile.clear(); } }
+void turn(int step) { keepText(); v.step = step; v.model = v.mark = false; v.side = 0; if (writing()) { v.padFile = place(step); v.pad.open(wide(readAll(v.padFile))); } else { quiet(); v.padFile.clear(); } }
 void lookBack() { for (size_t i = 0; i < tests.size() && i < 8; i++) for (int k = 0; k < 2; k++) v.last[i][k] = lastSat((int)i, !k); }
-void show(int tab) { quiet(); keepText(); v.tab = tab; v.writeEnd = 0; v.late = false; toastEnd = 0; if (tab == TEST) { if (!v.running) v.test = -1; lookBack(); if (sitting() && writing()) turn(v.step); return; } turn(0); if (!tab) deal(); }
+void show(int tab) { quiet(); keepText(); v.tab = tab; v.writeEnd = 0; v.late = false; v.sum = v.mark = false; marksSeen = 0; toastEnd = 0; if (tab == TEST) { if (!v.running) v.test = -1; lookBack(); if (sitting() && writing()) turn(v.step); return; } turn(0); if (!tab) deal(); }
 void browse(int d) { int n = v.n + d; if (n < 1 || n > lessonNow()) return; v.n = n; show(v.tab); }
 
+const wchar_t* KIND(const Str& k) { return k == L"doc" ? L"Đọc to đoạn văn" : k == L"tranh" ? L"Tả tranh" : k == L"hoi" ? L"Trả lời câu hỏi" : k == L"bang" ? L"Trả lời theo bảng thông tin" : k == L"ykien" ? L"Nêu ý kiến" : k == L"cau" ? L"Viết câu theo tranh" : k == L"thu" ? L"Trả lời thư" : L"Viết bài luận"; }
 // ---- one answer aloud: the question is heard if it is an interview, then the time to prepare, a tone, and the recording ----
 void next();
 void talk() {
@@ -272,18 +274,78 @@ const Part WROTE[]{{0, 4, L"Questions 1-5: Write a sentence based on a picture",
     {5, 5, L"Question 6: Respond to a written request", L"You will read an e-mail and write a response to it. Do everything that is asked below the e-mail. You have 10 minutes.", 600}, {6, 6, L"Question 7: Respond to a written request", L"You will read another e-mail and write a response to it. Do everything that is asked below the e-mail. You have 10 minutes.", 600},
     {7, 7, L"Question 8: Write an opinion essay", L"You will write an essay that states, explains and supports your opinion on an issue. An effective essay usually has at least 300 words. You have 30 minutes to plan, write and revise it.", 1800}};
 const Part& part() { if (v.said) { for (auto& p : SAID) if (v.step <= p.to) return p; return SAID[4]; } for (auto& p : WROTE) if (v.step <= p.to) return p; return WROTE[3]; }
+void judge(); bool kitReady(); bool judging();
 void go() {                                        // the question itself, after the directions
     if (!v.said) { v.phase = TYPING; v.until = clockNow() + (v.left > 0 ? v.left : pace(part().secs)); v.left = 0; turn(v.step); return; }
     if (asked().kind == L"bang" && v.step == 7) { v.phase = STUDY; v.until = clockNow() + pace(45); } else ask();
 }
 void enter(int step) { keepText(); v.step = step; v.turn++; v.left = 0; if (step == part().from) { v.phase = DIRECTIONS; v.until = clockNow() + pace(25); v.model = false; } else go(); }
-void over() { v.running = false; v.phase = IDLE; keepText(); active(); save(); lookBack(); changed(nullptr); turn(0); tell(v.said ? L"Xong bài thi Nói! Nghe lại từng câu và so với bài mẫu." : L"Xong bài thi Viết! So với bài mẫu, hoặc chép cả bài nhờ AI chấm.", 7); }
+void over() { v.running = false; v.phase = IDLE; keepText(); active(); save(); lookBack(); changed(nullptr); turn(0); if (kitReady() && !judging()) { judge(); tell(L"Xong bài thi! Máy đang chấm, mỗi câu mất chừng một phút.", 7); return; } tell(v.said ? L"Xong bài thi Nói! Nghe lại từng câu và so với bài mẫu." : L"Xong bài thi Viết! So với bài mẫu, hoặc chép cả bài nhờ AI chấm.", 7); }
 void next() { int s = v.said ? v.step + 1 : v.phase == TYPING && clockNow() >= v.until ? part().to + 1 : v.step + 1; if (s >= (int)steps().size()) over(); else if (!v.said && s <= part().to) turn(s); else enter(s); }
 void sit(int test, bool said) { quiet(); SYSTEMTIME t; GetLocalTime(&t); wchar_t b[40]; swprintf(b, 40, L"%04d-%02d-%02d %02dh%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute); v.dir = base() + L"\\" + sat(test, said) + b; v.test = test; v.said = said; v.running = true; v.padFile.clear(); enter(0); }
 void review(int test, bool said) { quiet(); v.dir = base() + L"\\" + v.last[test][!said]; v.test = test; v.said = said; v.running = false; turn(0); }
 void pause() { if (!sitting() || !v.phase) return; keepText(); if (v.phase == TYPING) v.left = std::max(1., v.until - clockNow()); quiet(); }
 void resume() { if (v.left > 0 || v.step != part().from) go(); else enter(v.step); }
 void leaveTest() { pause(); v.running = false; v.test = -1; v.padFile.clear(); lookBack(); }
+
+// ---- marks: worked out by cham.py on this PC, read from the file it writes beside the answers ----
+struct Slip { Str wrong, right, why; };
+struct Scored { float score = 0; int top = 3, pron = 0, tone = 0; Str comment, better, said; std::vector<Slip> slips; };
+struct Marks { Str state, note; int at = 0, of = 0, total = -1, level = 0; std::map<int, Scored> of1; } marked;
+Str kit() { static Str s = [] { PWSTR p = nullptr; SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p); Str s = Str(p ? p : L".") + L"\\MacUI-cham\\"; CoTaskMemFree(p); return s; }(); return s; }
+bool kitReady() { return exists(kit() + L"xong.txt"); }
+bool judging() { HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"MacUI-cham"); if (m) CloseHandle(m); return m; }
+Str python() {                                     // the one the widgets run on
+    Str near_ = folder + L"..\\Python\\pythonw.exe"; if (exists(near_)) return near_;
+    std::string b = readAll(folder + L"..\\..\\Panel\\Panel.ini"); Str t = b.size() > 1 && (unsigned char)b[0] == 0xff ? Str((const wchar_t*)(b.data() + 2), (b.size() - 2) / 2) : wide(b); size_t i = t.find(L"Program=\""), j = i == Str::npos ? i : t.find(L'"', i + 9); return j == Str::npos ? L"" : t.substr(i + 9, j - i - 9);
+}
+bool cham(const Str& args) {
+    Str p = python(); if (p.empty() || !exists(folder + L"cham.py")) { tell(L"Không thấy phần chấm điểm trong bộ giao diện."); return false; }
+    Str c = L"\"" + p + L"\" \"" + folder + L"cham.py\" " + args; STARTUPINFOW s{sizeof s}; PROCESS_INFORMATION i{}; if (!CreateProcessW(nullptr, c.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &s, &i)) { tell(L"Không chạy được phần chấm điểm."); return false; } CloseHandle(i.hThread); CloseHandle(i.hProcess); return true;
+}
+Str marksFile() { return (testing() ? v.dir : home(v.n)) + (saying() ? L"\\diem-noi.txt" : L"\\diem-viet.txt"); }
+bool readMarks() {                                 // whether they are new
+    std::string raw = (saying() || writing()) ? readAll(marksFile()) : ""; marksSeen = clockNow(); if (raw == marksRaw) return false; marksRaw = raw; marked = {};
+    for (auto& l : split(wide(raw), L"\n")) {
+        std::vector<Str> p; for (size_t a = 0, b;; a = b + 1) { b = l.find(L'\t', a); p.push_back(l.substr(a, b == Str::npos ? b : b - a)); if (b == Str::npos) break; } auto n = [&](size_t i) { return i < p.size() ? _wtoi(p[i].c_str()) : 0; }; auto s = [&](size_t i) { return i < p.size() ? p[i] : Str(); };
+        if (p[0] == L"chay" || p[0] == L"xong") marked.state = p[0], marked.at = n(1), marked.of = n(2); if (p[0] == L"hong") marked.state = p[0], marked.note = s(1); if (p[0] == L"tong") marked.total = n(1), marked.level = n(2);
+        if (p[0] == L"cau") { auto& m = marked.of1[n(1) - 1]; m.score = (float)_wtof(s(2).c_str()); m.top = std::max(1, n(3)); m.comment = s(4); m.better = s(5); m.said = s(6); if (auto t = split(s(7), L","); t.size() == 2) m.pron = _wtoi(t[0].c_str()), m.tone = _wtoi(t[1].c_str()); }
+        if (p[0] == L"loi" && p.size() > 4) marked.of1[n(1) - 1].slips.push_back({p[2], p[3], p[4]});
+    }
+    return true;
+}
+bool answered() { for (size_t i = 0; i < steps().size(); i++) if (exists(place((int)i))) return true; return false; }
+void judge() {
+    if (judging()) { tell(L"Máy đang chấm một bài khác, bạn chờ chút nhé."); return; } keepText(); if (!answered()) { tell(L"Bạn làm bài trước đã nhé."); return; }
+    Str f = marksFile(); DeleteFileW(f.c_str()); v.mark = v.sum = false; if (cham(L"\"" + f.substr(0, f.find_last_of(L'\\')) + L"\" " + (saying() ? L"noi" : L"viet"))) { v.asked = clockNow(); readMarks(); }
+}
+const wchar_t* SAYS[]{L"Bỏ trống nhiều câu, hoặc chưa hiểu đề.", L"Chưa nêu được ý kiến. Trả lời câu hỏi đơn giản còn khó hiểu.", L"Nêu được ý kiến nhưng chưa có lý do. Vốn từ và ngữ pháp còn thiếu.", L"Trả lời được ít, câu ngắn, ngập ngừng nhiều.", L"Trả lời được câu hỏi thông thường, nêu ý kiến còn hạn chế.", L"Trả lời đúng ý, nhưng lý do và giải thích đôi lúc chưa rõ.", L"Nói liền mạch, nêu ý kiến tốt, còn vài lỗi nhỏ.", L"Nói mạch lạc, rất dễ hiểu, ngữ pháp và từ vựng chính xác."};
+const wchar_t* PUTS[]{L"Bỏ trống nhiều phần, hoặc chưa hiểu đề.", L"Viết được rất ít, câu còn sai nhiều.", L"Viết được vài câu đúng, ý còn rời rạc.", L"Truyền đạt được một phần, thiếu thông tin và nhiều lỗi.", L"Viết thông tin đơn giản tạm ổn, bài luận chưa thuyết phục.", L"Đạt một phần yêu cầu, thiếu chi tiết và liên kết.", L"Thư từ tốt, bài luận có ý nhưng chưa phát triển đủ.", L"Viết tốt, có tổ chức, còn vài lỗi nhỏ.", L"Viết tự nhiên, chính xác, lập luận chặt chẽ."};
+Str points(float s) { wchar_t b[20]; swprintf(b, 20, s == std::floor(s) ? L"%.0f" : L"%.1f", s); return b; }
+Col grade(float part) { return part >= .8f ? GREEN : part >= .5f ? rgb(0xe08600) : RED; }
+void markButton() {                                // at the top right of what can be marked
+    R r{W - 282, 17, 212, 32}; bool busy = marked.state == L"chay" && (judging() || clockNow() - v.asked < 6);
+    if (v.fetching) { Str s = wide(readAll(kit() + L"cai.txt")); button(r, s.empty() ? L"Đang chuẩn bị tải…" : trim(s), 0, 0, [] {}); }
+    else if (!answered()) { int run = streak(); if (run) g.text(L"🔥 " + num(run) + L" ngày liền", {W - 260, 16, 190, 34}, 14, 600, pen(.85f), "r"); }
+    else if (!kitReady()) button(r, L"Cài bộ chấm điểm", L'\xE896', 1, [] { if (cham(L"--cai")) v.fetching = true, tell(L"Đang tải bộ chấm, khoảng 6 GB. Bạn cứ dùng máy bình thường.", 7); });
+    else if (busy || (v.asked && clockNow() - v.asked < 6 && marked.state.empty())) button(r, marked.of ? L"Đang chấm câu " + num(std::min(marked.at + 1, marked.of)) + L"/" + num(marked.of) : Str(L"Đang chấm…"), L'\xE916', 0, [] {});
+    else if (marked.total >= 0) button(r, v.sum ? L"Xem từng câu" : L"Khoảng " + num(marked.total) + L"/200 điểm", v.sum ? 0 : L'\xE734', 1, [] { v.sum = !v.sum; v.mark = false; v.side = 0; });
+    else button(r, marked.state == L"xong" ? L"Chấm lại" : L"Chấm điểm", L'\xE73E', marked.state == L"xong" ? 0 : 1, judge);
+}
+void markView(R r) {                               // how one answer was marked
+    auto i = marked.of1.find(v.step); if (i == marked.of1.end()) return; const Scored& m = i->second; g.dc->PushAxisAlignedClip(r.d(), D2D1_ANTIALIAS_MODE_ALIASED); float y = r.y - v.side, top = y, w = r.w - 16;
+    Str s = points(m.score) + L"/" + num(m.top); Col c = grade(m.score / m.top); float k = across(s, 26, 700); g.rect({r.x, y, k + 28, 42}, 14, c); g.text(s, {r.x, y - 1, k + 28, 42}, 26, 700, white(), "c"); if (m.pron) { g.text(L"Phát âm " + num(m.pron) + L"/3", {r.x + k + 42, y, 260, 21}, 14.5f, 600, pen(.9f)); g.text(L"Ngữ điệu và trọng âm " + num(m.tone) + L"/3", {r.x + k + 42, y + 21, 260, 21}, 14.5f, 600, pen(.9f)); } y += 52;
+    y += para(m.comment, r.x, y, w, 15.5f, 500, pen(.95f)) + 14; auto head = [&](const wchar_t* t) { g.text(t, {r.x, y, w, 20}, 13.5f, 700, BLUE); y += 23; };
+    if (!m.slips.empty()) { head(m.pron ? L"Từ cần đọc rõ" : m.score >= m.top ? L"Có thể hay hơn" : L"Lỗi cần sửa"); for (auto& e : m.slips) { y += para(L"✕ " + e.wrong, r.x, y, w, 15, 400, RED) + 1; y += para(L"✓ " + e.right, r.x, y, w, 15, 600, GREEN) + 1; y += para(e.why, r.x + 17, y, w - 17, 13.5f, 400, pen(.7f)) + 9; } y += 4; }
+    if (!m.said.empty()) { head(L"Máy nghe bạn nói"); y += para(m.said, r.x, y, w, 14.5f, 400, pen(.8f)) + 14; } if (!m.better.empty()) { head(L"Câu của bạn, viết lại cho hay hơn"); y += para(m.better, r.x, y, w, 15, 400, pen(.95f)) + 8; }
+    v.sideMost = std::max(0.f, y - top - r.h); g.dc->PopAxisAlignedClip(); if (v.sideMost > 0) { float k = r.h / (r.h + v.sideMost), b = r.h * k; g.rect({r.x + r.w - 4, r.y + (r.h - b) * (v.side / v.sideMost), 3.5f, b}, 1.75f, pen(.28f)); }
+}
+void sumPage() {                                   // the whole test at a glance
+    bool say = v.said; int most = say ? 8 : 9; R c{28, 116, 250, 460}; g.rect(c, 22, pale() ? white(.55f) : white(.07f)); g.text(say ? L"TOEIC Speaking" : L"TOEIC Writing", {c.x, c.y + 22, c.w, 24}, 15, 600, pen(.7f), "c"); float cx = c.x + c.w / 2, cy = c.y + 150; Col k = grade(marked.total / 200.f); g.ring(cx, cy, 78, 11, 0, 1, pen(.10f)); g.ring(cx, cy, 78, 11, 0, std::max(.004f, marked.total / 200.f), k); g.text(num(marked.total), {c.x, cy - 40, c.w, 56}, 46, 700, pen(), "c"); g.text(L"trên 200", {c.x, cy + 18, c.w, 22}, 14, 400, pen(.6f), "c");
+    g.text(L"Cấp " + num(marked.level) + L" trên " + num(most), {c.x, c.y + 252, c.w, 28}, 19, 700, pen(), "c"); auto l = lay((say ? SAYS : PUTS)[std::clamp(marked.level, 1, most) - 1], c.w - 40, 14.5f, 400); l->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER); g.dc->DrawTextLayout({c.x + 20, c.y + 284}, l.get(), g.ink(pen(.85f))); auto e = lay(L"Điểm ước lượng theo thang chấm ETS công bố, có thể lệch so với điểm thi thật.", c.w - 40, 12.5f, 400); e->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER); g.dc->DrawTextLayout({c.x + 20, c.y + c.h - 62}, e.get(), g.ink(pen(.55f)));
+    size_t n = steps().size(); float x = c.x + c.w + 16, w = W - 28 - x, h = 460.f / n; for (size_t i = 0; i < n; i++) { R r{x, 116 + i * h, w, h - 5}; auto m = marked.of1.find((int)i); g.rect(r, 11, pen(over(r) ? .11f : .055f)); g.text(L"Câu " + num(i + 1), {r.x + 14, r.y, 62, r.h}, 14, 700, pen()); g.text(KIND(steps()[i].kind), {r.x + 74, r.y, 190, r.h}, 13.5f, 400, pen(.75f)); if (m != marked.of1.end()) { float part = m->second.score / m->second.top; R b{r.x + 268, r.y + r.h / 2 - 4, r.w - 268 - 62, 8}; g.rect(b, 4, pen(.10f)); if (part > 0) g.rect({b.x, b.y, std::max(8.f, b.w * part), 8}, 4, grade(part)); g.text(points(m->second.score) + L"/" + num(m->second.top), {r.x + r.w - 56, r.y, 44, r.h}, 14.5f, 700, pen(), "r"); } hit(r, [i] { v.sum = false; turn((int)i); v.mark = true; }); }
+    button({28, 588, 150, 38}, L"Chấm lại", L'\xE72C', 0, judge); g.text(L"Bấm vào một câu để xem nhận xét và chỗ cần sửa", {200, 588, W - 228, 38}, 13.5f, 400, pen(.6f), "r");
+}
 
 void wordsPage() {
     if (v.cards.empty()) {
@@ -304,7 +366,6 @@ void chips(float x, float y, float room) {
     size_t n = steps().size(); bool many = n > 5; float w = std::min(84.f, (room + 6) / n - 6);
     for (size_t i = 0; i < n; i++) { R r{x + i * (w + (many ? 6 : 8)), y, w, 32}; bool on = (int)i == v.step, ok = exists(place((int)i)); g.rect(r, 16, on ? BLUE : pen(over(r) ? .14f : .07f)); g.text(many ? num(i + 1) : L"Câu " + num(i + 1) + (ok ? L"  ✓" : L""), r, 13.5f, 600, on ? white() : pen(many && !ok ? .4f : .85f), "c"); hit(r, [i] { if ((int)i != v.step) turn((int)i); }); }
 }
-const wchar_t* KIND(const Str& k) { return k == L"doc" ? L"Đọc to đoạn văn" : k == L"tranh" ? L"Tả tranh" : k == L"hoi" ? L"Trả lời câu hỏi" : k == L"bang" ? L"Trả lời theo bảng thông tin" : k == L"ykien" ? L"Nêu ý kiến" : k == L"cau" ? L"Viết câu theo tranh" : k == L"thu" ? L"Trả lời thư" : L"Viết bài luận"; }
 const wchar_t* TIMES(const Str& k) { return k == L"doc" ? L"Dạng câu 1-2 · chuẩn bị 45 giây, đọc 45 giây" : k == L"tranh" ? L"Dạng câu 3-4 · chuẩn bị 45 giây, nói 30 giây" : k == L"hoi" ? L"Dạng câu 5-7 · nói 15, 15 rồi 30 giây" : k == L"bang" ? L"Dạng câu 8-10 · nghe câu hỏi, nói 15, 15 rồi 30 giây" : k == L"ykien" ? L"Dạng câu 11 · chuẩn bị 45 giây, nói 60 giây" : k == L"cau" ? L"Dạng câu 1-5 · 5 câu trong 8 phút" : k == L"thu" ? L"Dạng câu 6-7 · 10 phút mỗi thư" : L"Dạng câu 8 · 30 phút, từ 300 từ"; }
 float table(const Board& b, float x, float y, float w) {       // how tall it is
     size_t cols = 0; for (auto& r : b.rows) cols = std::max(cols, r.size()); std::vector<float> wide(cols, 0); for (auto& r : b.rows) for (size_t i = 0; i < r.size(); i++) wide[i] = std::max(wide[i], across(r[i], 14.5f, 400) + 26);
@@ -314,15 +375,18 @@ float table(const Board& b, float x, float y, float w) {       // how tall it is
 }
 Str stamp(double s) { int k = (int)std::ceil(std::max(0., s)); wchar_t b[20]; swprintf(b, 20, L"%d:%02d", k / 60, k % 60); return b; }
 void sayPage() {
-    const Step& s = asked(); bool exam = sitting(), many = testing(), read = s.kind == L"doc", ask = s.kind == L"hoi", board = s.kind == L"bang", pic = s.kind == L"tranh"; double t = clockNow(); float y = 154;
+    const bool shown = v.mark && marked.of1.count(v.step); const Step& s = asked(); bool exam = sitting(), many = testing(), read = s.kind == L"doc", ask = s.kind == L"hoi", board = s.kind == L"bang", pic = s.kind == L"tranh"; double t = clockNow(); float y = 154;
     if (many) { if (exam) { g.text(L"Question " + num(v.step + 1) + L" of 11", {30, 116, 300, 28}, 18, 700, pen()); g.text(part().name + 0, {330, 116, W - 360, 28}, 13.5f, 400, pen(.6f), "r"); } else chips(28, 114, W - 56); }
     else { g.text(KIND(s.kind), {30, 116, 340, 28}, 18, 700, pen()); g.text(TIMES(s.kind), {330, 116, W - 360, 28}, 13.5f, 400, pen(.6f), "r"); }
+    if (shown) { if ((ask || board) && !many) { chips(30, y, 400); y += 44; } markView({30, y, W - 60, 498 - y}); }
+    else {
     if ((ask || board) && !v.model) y += para(s.note, 30, y, W - 60, 15, 400, pen(.75f)) + 10; if ((ask || board) && !many) { chips(30, y, 400); y += 44; }
     auto box = [&](const Str& what, float size, int weight) { auto l = lay(what, W - 100, size, weight); float h = high(l.get()) + 32; g.rect({28, y, W - 56, h}, 20, pale() ? white(.55f) : white(.07f)); g.dc->DrawTextLayout({50, y + 16}, l.get(), g.ink(pen())); y += h + 12; };
     if (pic) { picture(s.pic, v.model ? R{28, y, 420, 280} : R{(W - 498) / 2, y, 498, 332}); if (v.model) { g.text(L"Bài mẫu", {466, y - 2, 200, 22}, 13.5f, 700, BLUE); para(s.model, 466, y + 22, W - 466 - 30, 15, 400, pen(.9f)); } }
     else if (board) { if (!v.model) { table(*s.board, 28, y, W - 56); if (mute && v.phase && v.phase != STUDY) g.text(s.ask, {30, 452, W - 60, 40}, 14, 600, pen(), "c"); } else box(s.ask, 17, 600); }
     else box(s.ask, read ? 19.5f : 18, read ? 400 : 600);
     if (read && !many) para(L"Mẹo: " + s.note, 34, y, W - 68, 14, 400, pen(.68f)); else if (v.model && !pic && !read) { g.text(L"Bài mẫu", {34, y, 200, 22}, 13.5f, 700, BLUE); para(s.model, 34, y + 24, W - 68, 15.5f, 400, pen(.88f)); }
+    }
     float cx = W / 2, cy = 540; int p = v.phase; bool prep = p == PREPARE || p == STUDY, live = p == TALK, hear = p == HEAR || p == SIGNAL; double left = std::max(0., v.until - t), all = pace(p == STUDY ? 45 : prep ? s.prep + (p == PREPARE && mute && (ask || board) ? 6 : 0) : s.speak); R b{cx - 36, cy - 36, 72, 72};
     if (live) g.dot(cx, cy, 38 + 26 * std::min(1.f, std::sqrt(micLevel.load()) * 1.2f), thin(RED, .16f));
     if (!many || exam) {
@@ -332,7 +396,8 @@ void sayPage() {
     }
     if (exam) { button({W - 178, 590, 150, 36}, L"Dừng bài thi", 0, 0, leaveTest); return; }
     if (p) return; bool mine = exists(place(v.step)); Str path = place(v.step), me = L"m" + path, sample = L"x" + path;
-    button({30, cy - 21, 132, 42}, sounding(sample) ? L"Dừng" : L"Nghe mẫu", sounding(sample) ? L'\xE71A' : L'\xE767', 0, [=, m = s.model] { speak(m, .92f, sample); }); if (!read) button({170, cy - 21, 138, 42}, v.model ? L"Ẩn bài mẫu" : L"Xem bài mẫu", 0, 0, [] { v.model = !v.model; });
+    button({30, cy - 21, 132, 42}, sounding(sample) ? L"Dừng" : L"Nghe mẫu", sounding(sample) ? L'\xE71A' : L'\xE767', 0, [=, m = s.model] { speak(m, .92f, sample); }); if (!read) button({170, cy - 21, 138, 42}, v.model ? L"Ẩn bài mẫu" : L"Xem bài mẫu", 0, 0, [] { v.model = !v.model; v.mark = false; });
+    if (marked.of1.count(v.step)) button({W / 2 + 52, cy - 21, 112, 42}, shown ? L"Xem đề" : L"Xem điểm", 0, shown ? 0 : 2, [] { v.mark = !v.mark; v.model = false; v.side = 0; });
     if (mine) button({W - 220, cy - 21, 190, 42}, sounding(me) ? L"Dừng" : L"Nghe lại bài của bạn", sounding(me) ? L'\xE71A' : L'\xE768', many ? 1 : 0, [=] { replay(path, me); }); else if (many) g.text(L"Câu này chưa có bản thu", {W - 230, cy - 21, 200, 42}, 14, 400, pen(.55f), "r");
 }
 void done() {
@@ -350,28 +415,30 @@ void writePage() {
     const Step& s = asked(); bool exam = sitting(), many = testing(), cau = s.kind == L"cau", mail = s.kind == L"thu"; double t = clockNow(); const float x = 28, y0 = 154, w = cau ? 372 : 330, h = 392, px = x + w + 18;
     if (many) { if (exam) { g.text(L"Question " + num(v.step + 1) + L" of 8", {30, 116, 300, 28}, 18, 700, pen()); double left = v.until - t; g.text(stamp(left), {W - 130, 114, 100, 30}, 20, 700, left < 60 ? RED : pen(), "r"); } else chips(28, 114, 500); }
     else { g.text(KIND(s.kind), {30, 116, 340, 28}, 18, 700, pen()); g.text(TIMES(s.kind), {330, 116, W - 360, 28}, 13.5f, 400, pen(.6f), "r"); }
-    float vy = y0; if (!exam) { for (int i = 0; i < 2; i++) { R r{x + i * w / 2, y0, w / 2, 32}; bool on = v.model == (i == 1); if (!i) g.rect({x, y0, w, 32}, 16, pen(.08f)); if (on) g.rect({r.x + 2, r.y + 2, r.w - 4, r.h - 4}, 14, pale() ? white(.95f) : white(.24f)); g.text(i ? L"Bài mẫu" : L"Đề bài", r, 13.5f, on ? 700 : 400, pen(on ? 1 : .75f), "c"); hit(r, [i] { v.model = i == 1; v.side = 0; }); } vy += 44; }
+    float vy = y0; if (!exam) { const bool m3 = marked.of1.count(v.step); const int tabs = m3 ? 3 : 2, at = v.mark && m3 ? 2 : v.model ? 1 : 0; for (int i = 0; i < tabs; i++) { R r{x + i * w / tabs, y0, w / tabs, 32}; bool on = at == i; if (!i) g.rect({x, y0, w, 32}, 16, pen(.08f)); if (on) g.rect({r.x + 2, r.y + 2, r.w - 4, r.h - 4}, 14, pale() ? white(.95f) : white(.24f)); g.text(i == 2 ? L"Điểm" : i ? L"Bài mẫu" : L"Đề bài", r, 13.5f, on ? 700 : 400, pen(on ? 1 : .75f), "c"); hit(r, [i] { v.model = i == 1; v.mark = i == 2; v.side = 0; }); } vy += 44; }
+    const bool shown = !exam && v.mark && marked.of1.count(v.step); if (shown) markView({x + 2, vy, w, y0 + h - vy}); else {
     if (cau) { picture(s.pic, {x, vy, w, w / 1.5f}); vy += w / 1.5f + 12; float a = x; if (!v.model) for (auto& k : split(s.words, L",")) { bool ok = !exam && uses(v.pad.s, k); float q = across(k, 15, 600) + (ok ? 48 : 30); g.rect({a, vy, q, 34}, 17, ok ? GREEN : pen(.10f)); g.text(k + (ok ? L"  ✓" : L""), {a, vy - 1, q, 34}, 15, 600, ok ? white() : pen(), "c"); a += q + 8; } }
     if (!cau || v.model) { R view{x, vy, w, y0 + h - vy}; g.dc->PushAxisAlignedClip(view.d(), D2D1_ANTIALIAS_MODE_ALIASED); float y = view.y - v.side; const float top = y; if (v.model) y += para(s.model, x + 4, y, w - 14, 15, 400, pen(.92f)); else { y += para(s.ask, x + 4, y, w - 14, mail ? 15 : 16, mail ? 400 : 600, pen()) + 12; if (!s.note.empty()) { y += para(mail ? L"Directions" : L"Gợi ý", x + 4, y, w - 14, 13.5f, 700, BLUE) + 2; y += para(s.note, x + 4, y, w - 14, 15, mail ? 600 : 400, pen(.9f)); } }
         v.sideMost = std::max(0.f, y - top - view.h); g.dc->PopAxisAlignedClip(); if (v.sideMost > 0) { float k = view.h / (view.h + v.sideMost), b = view.h * k; g.rect({x + w - 3, view.y + (view.h - b) * (v.side / v.sideMost), 3, b}, 1.5f, pen(.25f)); } } else v.sideMost = 0;
+    }
     float top2 = y0; if (cau && !many) { chips(px, y0, W - px - 28); top2 += 44; } v.pad.box = {px, top2, W - px - 28, y0 + h - top2}; v.pad.draw(v.blink || t - v.pad.touched < .5);
     g.text(num(count(v.pad.s)) + L" từ", {px + 2, 552, 90, 26}, 14, 600, pen(.75f)); bool last = v.step + 1 == (int)steps().size();
     if (exam) { button({28, 588, 150, 40}, L"Dừng bài thi", 0, 0, leaveTest); if (v.step && v.step <= 4) button({W - 28 - 290, 588, 120, 40}, L"Câu trước", 0, 0, [] { turn(v.step - 1); }); button({W - 28 - 160, 588, 160, 40}, last ? L"Nộp bài" : L"Câu tiếp theo", last ? L'\xE73E' : L'\xE72A', last ? 2 : 1, done); return; }
     if (!many) { int limit = cau ? 300 : mail ? 600 : 1800; double left = v.writeEnd - t; button({W - 28 - 150, 552, 150, 28}, v.writeEnd ? (left > 0 ? stamp(left) : Str(L"Hết giờ")) : L"Bấm giờ " + num(limit / 60) + L" phút", L'\xE916', 0, [=] { v.writeEnd = v.writeEnd ? 0 : clockNow() + limit; }); }
-    button({28, 588, 220, 40}, many ? L"Chép cả bài nhờ AI chấm" : L"Chép nhờ AI chấm", L'\xE8C8', 0, forReview); bool end = many || !cau || last; button({W - 28 - 200, 588, 200, 40}, end ? (many || did[v.n] & 4 ? L"Lưu lại" : L"Hoàn thành") : L"Câu tiếp theo", end ? L'\xE73E' : L'\xE72A', end ? 2 : 1, done); g.text(L"Tự lưu trong Documents\\TOEIC", {256, 588, W - 28 - 200 - 264, 40}, 12, 400, pen(.45f), "c");
+    if (!kitReady()) button({28, 588, 220, 40}, many ? L"Chép cả bài nhờ AI chấm" : L"Chép nhờ AI chấm", L'\xE8C8', 0, forReview); bool end = many || !cau || last; button({W - 28 - 200, 588, 200, 40}, end ? (many || did[v.n] & 4 ? L"Lưu lại" : L"Hoàn thành") : L"Câu tiếp theo", end ? L'\xE73E' : L'\xE72A', end ? 2 : 1, done); g.text(L"Tự lưu trong Documents\\TOEIC", {256, 588, W - 28 - 200 - 264, 40}, 12, 400, pen(.45f), "c");
 }
 void testPage() {
     if (testing()) {
         if (v.running && v.phase == DIRECTIONS) { auto& p = part(); g.text(v.said ? L"Speaking Test" : L"Writing Test", {0, 150, W, 26}, 15, 600, BLUE, "c"); auto a = lay(p.name, W - 120, 24, 700); a->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER); g.dc->DrawTextLayout({60, 186}, a.get(), g.ink(pen())); para(p.how, 110, 200 + high(a.get()) + 12, W - 220, 17, 400, pen(.88f)); button({W / 2 - 110, 500, 220, 46}, L"Bắt đầu phần này", 0, 1, [] { go(); }); g.text(L"Tự bắt đầu sau " + num((int)std::ceil(std::max(0., v.until - clockNow()))) + L" giây", {0, 552, W, 24}, 13.5f, 400, pen(.55f), "c"); button({W - 178, 590, 150, 36}, L"Dừng bài thi", 0, 0, leaveTest); return; }
         if (v.running && !v.phase) { g.text(L"Bài thi đang tạm dừng", {0, 230, W, 34}, 24, 700, pen(), "c"); g.text(tests[v.test].topic + (v.said ? L" · Nói · câu " : L" · Viết · câu ") + num(v.step + 1) + (v.left > 0 ? L" · còn " + stamp(v.left) : L""), {0, 270, W, 26}, 16, 400, pen(.7f), "c"); button({W / 2 - 210, 340, 200, 46}, L"Dừng hẳn", 0, 0, leaveTest); button({W / 2 + 10, 340, 200, 46}, L"Làm tiếp", L'\xE768', 1, resume); return; }
-        if (v.said) sayPage(); else writePage(); return;
+        if (v.sum && marked.total >= 0) { sumPage(); return; } if (v.said) sayPage(); else writePage(); return;
     }
     g.text(L"Thi thử như thật", {30, 114, 400, 30}, 19, 700, pen()); g.text(L"Đúng thứ tự, đúng giờ, không gợi ý", {330, 114, W - 360, 30}, 13.5f, 400, pen(.6f), "r"); if (tests.empty()) { g.text(L"Không thấy đề thi", {0, 300, W, 30}, 16, 600, pen(.6f), "c"); return; }
     for (size_t i = 0; i < tests.size() && i < 4; i++) {
         R r{28, 152 + i * 104.f, W - 56, 94}; g.rect(r, 20, pale() ? white(.5f) : white(.07f)); g.text(tests[i].topic, {r.x + 22, r.y + 14, 170, 30}, 19, 700, pen()); bool any = !v.last[i][0].empty() || !v.last[i][1].empty(); g.text(any ? L"Đã làm" : L"Chưa làm", {r.x + 22, r.y + 46, 170, 24}, 14, 400, pen(.6f));
         for (int k = 0; k < 2; k++) { float x = r.x + 210 + k * 252.f; button({x, r.y + 12, 240, 40}, k ? L"Thi Viết · 60 phút" : L"Thi Nói · 20 phút", k ? L'\xE70F' : L'\xE720', 1, [=] { sit((int)i, !k); }); if (auto& d = v.last[i][k]; !d.empty()) { size_t q = d.find(k ? L" Viết " : L" Nói ") + (k ? 6 : 5); Str day = d.size() >= q + 16 ? d.substr(q + 8, 2) + L"/" + d.substr(q + 5, 2) + L" lúc " + d.substr(q + 11) : L""; R b{x, r.y + 60, 240, 26}; g.text(L"Xem lại bài " + day, b, 13.5f, 600, over(b) ? thin(BLUE, .7f) : BLUE, "c"); hit(b, [=] { review((int)i, !k); }); } }
     }
-    g.text(L"Đề tự soạn theo cấu trúc đề thật. Máy thu và lưu bài, không tự chấm điểm.", {0, 584, W, 24}, 13, 400, pen(.55f), "c");
+    g.text(L"Đề tự soạn theo cấu trúc đề thật. Thi xong, bài được chấm ngay trên máy này, không gửi đi đâu.", {0, 584, W, 24}, 13, 400, pen(.55f), "c");
 }
 
 // ---- the widget ----
@@ -401,7 +468,7 @@ void learnDraw() {
     v.hits.clear(); bool exam = testing(); auto& l = lesson(v.n); int now = lessonNow();
     if (exam) { bool busy = v.running; if (!busy) { R r{24, 18, 30, 30}; g.dot(39, 33, 15, pen(over(r) ? .18f : .09f)); g.icon(L'\xE76B', 38, 33, 12, pen(.9f)); hit(r, leaveTest); } g.text(tests[v.test].topic + (v.said ? L" · Nói" : L" · Viết") + (busy ? L"" : L" · xem lại"), {busy ? 30.f : 66.f, 16, 420, 34}, 20, 700, pen()); }
     else { g.text(L"Ngày " + num(v.n) + L" · " + l.topic, {74, 16, 420, 34}, 20, 700, pen()); for (int d : {-1, 1}) { bool can = d < 0 ? v.n > 1 : v.n < now; R r{d < 0 ? 24.f : 47.f, 21, 23, 24}; if (can && over(r)) g.rect(r, 8, pen(.10f)); g.icon(d < 0 ? L'\xE76B' : L'\xE76C', r.x + 11.5f, r.y + 12, 12, pen(can ? .85f : .2f)); if (can) hit(r, [d] { browse(d); }); } }
-    int run = streak(); if (run) g.text(L"🔥 " + num(run) + L" ngày liền", {W - 260, 16, 190, 34}, 14, 600, pen(.85f), "r"); R x{W - 54, 18, 30, 30}; g.dot(x.x + 15, x.y + 15, 15, pen(over(x) ? .18f : .09f)); g.icon(L'\xE711', x.x + 15, x.y + 15, 11.5f, pen(.9f)); hit(x, learnLeave);
+    int run = streak(); if (!sitting() && (saying() || writing())) markButton(); else if (run) g.text(L"🔥 " + num(run) + L" ngày liền", {W - 260, 16, 190, 34}, 14, 600, pen(.85f), "r"); R x{W - 54, 18, 30, 30}; g.dot(x.x + 15, x.y + 15, 15, pen(over(x) ? .18f : .09f)); g.icon(L'\xE711', x.x + 15, x.y + 15, 11.5f, pen(.9f)); hit(x, learnLeave);
     const wchar_t* names[]{L"Từ vựng", L"Bài nói", L"Bài viết", L"Thi thử"}; bool lock = learnHeld(); g.rect({28, 62, W - 56, 40}, 20, pen(.08f)); for (int i = 0; i < 4; i++) { float w = (W - 56) / 4; R r{28 + i * w, 62, w, 40}; bool on = i == v.tab, ok = i < 3 && did[v.n] >> i & 1; if (on) g.rect({r.x + 3, r.y + 3, r.w - 6, r.h - 6}, 17, pale() ? white(.95f) : white(.24f)); else if (over(r) && !lock) g.rect({r.x + 3, r.y + 3, r.w - 6, r.h - 6}, 17, pen(.06f)); g.text(names[i], r, 15, on ? 700 : 500, pen(on ? 1 : lock ? .35f : .8f), "c"); if (ok) { float k = across(names[i], 15, 700) / 2 + 16; g.dot(r.x + w / 2 + k, r.y + 20, 8, GREEN); g.icon(L'\xE73E', r.x + w / 2 + k, r.y + 20, 9, white()); } if (!lock) hit(r, [i] { if (i != v.tab) show(i); }); }
     if (!v.tab) wordsPage(); else if (v.tab == SAY) sayPage(); else if (v.tab == WRITE) writePage(); else testPage();
     if (clockNow() < toastEnd) { float k = across(toast, 14, 600) + 44; R r{(W - k) / 2, testing() && saying() ? H - 60 : H - 116, k, 40}; g.rect(r, 20, rgb(0x1d1b22, .94f)); g.text(toast, {r.x, r.y - 1, r.w, 40}, 14, 600, white(), "c"); }
@@ -417,9 +484,9 @@ bool learnMouse(UINT m, float x, float y) {
     if (m == WM_LBUTTONDOWN) { v.press = i >= 0 ? i : -1; if (page && i < 0) { v.pad.goal = -1; v.pad.go(spot(), GetKeyState(VK_SHIFT) < 0); v.pad.dragging = true; } return true; }
     if (m == WM_LBUTTONUP) { v.pad.dragging = false; int p = v.press; v.press = -1; if (p >= 0 && p == i) { auto f = v.hits[i].act; f(); } return true; } return false;
 }
-bool learnWheel(float x, float y, float d) { if (!typing()) return false; if (v.pad.box.has(x, y)) v.pad.top -= d; else v.side = std::clamp(v.side - d, 0.f, v.sideMost); return true; }
+bool learnWheel(float x, float y, float d) { if (!typing() && !v.mark) return false; if (typing() && v.pad.box.has(x, y)) v.pad.top -= d; else v.side = std::clamp(v.side - d, 0.f, v.sideMost); return true; }
 bool learnKey(WPARAM k) {
-    if (typing()) return v.pad.key(k); if (v.tab == WORDS && !v.cards.empty()) { if (k == VK_SPACE || k == VK_RETURN) { v.shown = !v.shown; return true; } if (v.shown && (k == '1' || k == VK_NUMPAD1)) { grade(false); return true; } if (v.shown && (k == '2' || k == VK_NUMPAD2)) { grade(true); return true; } } if (v.tab == SAY && k == VK_SPACE) { begin(); return true; } return false;
+    if (typing() && !v.sum) return v.pad.key(k); if (v.tab == WORDS && !v.cards.empty()) { if (k == VK_SPACE || k == VK_RETURN) { v.shown = !v.shown; return true; } if (v.shown && (k == '1' || k == VK_NUMPAD1)) { grade(false); return true; } if (v.shown && (k == '2' || k == VK_NUMPAD2)) { grade(true); return true; } } if (v.tab == SAY && k == VK_SPACE) { begin(); return true; } return false;
 }
 bool learnChar(wchar_t c) { if (!typing()) return false; v.pad.type(c); return true; }
 bool learnTick() {                                 // whether time alone has changed the picture
@@ -428,6 +495,8 @@ bool learnTick() {                                 // whether time alone has cha
         if (p == HEAR && soundKey.empty()) { v.phase = PREPARE; v.until = t + pace(asked().prep + (mute ? 6 : 0)); again = true; } else if (t >= v.until) { again = true; if (p == PREPARE) signal(); else if (p == SIGNAL) talk(); else if (p == STUDY) ask(); else if (p == DIRECTIONS) go(); else if (p == TYPING) next(); else if (p == HEAR) hush(); }
         if (v.phase == TALK) again = true; int s = (int)((v.until - t) * (v.phase == TYPING || v.phase == DIRECTIONS ? 1 : 4)); if (s != v.second) v.second = s, again = true;
     }
+    if (!sitting() && (saying() || writing()) && t - marksSeen > (marked.state == L"chay" || t - v.asked < 8 ? .7 : 4)) { bool before = marked.total >= 0, was = marked.state == L"chay"; if (readMarks()) { again = true; if (was && !before && marked.total >= 0) v.sum = true, v.mark = false; if (marked.state == L"hong") tell(L"Chấm chưa được: " + marked.note, 8); else if (was && marked.state == L"xong" && !testing()) v.mark = true, v.model = false, v.side = 0; } }
+    if (v.fetching && t - v.asked > 1) { v.asked = t; again = true; Str s = wide(readAll(kit() + L"cai.txt")); if (kitReady()) v.fetching = false, v.asked = 0, tell(L"Đã cài xong bộ chấm điểm. Bấm Chấm điểm để bắt đầu.", 7); else if (s.rfind(L"Lỗi", 0) == 0) v.fetching = false, v.asked = 0, tell(s, 8); }
     if (typing()) { bool b = std::fmod(t, 1.06) < .53; if (b != v.blink) v.blink = b, again = true; if (v.pad.unsaved && t - v.pad.touched > 1.2) { keepText(); again = true; } if (v.writeEnd && t > v.writeEnd && !v.late) { v.late = true; tell(L"Hết giờ rồi. Bạn cứ viết nốt câu cuối nhé.", 5); again = true; } if (!v.writeEnd) v.late = false; else if ((int)(v.writeEnd - t) != v.second) v.second = (int)(v.writeEnd - t), again = true; }
     return again;
 }

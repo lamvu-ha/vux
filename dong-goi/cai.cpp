@@ -132,6 +132,7 @@ static void takeOff(bool test) {
     if (Str now = text(DESK, L"WallPaper"), mine = root.wstring(); !_wcsnicmp(now.c_str(), mine.c_str(), mine.size())) wall(text(KEY, L"Wallpaper"), text(KEY, L"WallpaperStyle"), text(KEY, L"TileWallpaper"));
     theme(number(KEY, L"Apps", 1), number(KEY, L"System", 1)); bool hadDock = number(KEY, L"HadDock", 0); std::error_code e;
     for (int i = 0; i < 20; i++) { fs::remove_all(root, e); if (!fs::exists(root)) break; Sleep(250); }
+    if (fs::path kit = root.parent_path().parent_path() / L"MacUI-cham"; fs::exists(kit)) for (int i = 0; i < 20 && fs::exists(kit); i++) { fs::remove_all(kit, e); if (fs::exists(kit)) Sleep(250); }        // the marking kit, gigabytes the widget fetched; the answers in Documents stay
     fs::remove(roaming / L"Muelle\\dock-tat", e);
     if (!hadDock) { for (auto n : {L"muelle.exe", L"muelle-settings.exe", L"muelle_hook.dll"}) { fs::path f = dock / n; for (int i = 0; i < 8 && !fs::remove(f, e) && fs::exists(f); i++) Sleep(200); if (fs::exists(f)) aside(f); } sweep(dock); fs::remove(dock, e); fs::remove(roaming / L"Muelle\\config.json", e); }
     else if (fs::path b = roaming / L"Muelle\\config-truoc-macui.json"; fs::exists(b)) fs::copy_file(b, roaming / L"Muelle\\config.json", fs::copy_options::overwrite_existing, e);
